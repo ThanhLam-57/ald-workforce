@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "ald-workforce-web",
+      "runtimeExecutable": "node",
+      "runtimeArgs": [".claude/start-web.mjs"],
+      "port": 3000
+    }
+  ]
+}

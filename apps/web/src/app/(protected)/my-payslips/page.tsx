@@ -8,11 +8,7 @@ export default async function MyPayslipsPage() {
 
   return (
     <>
-      <PageHeader
-        description="Xem breakdown và tải phiếu lương của chính bạn sau khi kỳ lương được publish."
-        eyebrow="Thu nhập cá nhân"
-        title="Phiếu lương của tôi"
-      />
+      <PageHeader title="Phiếu lương của tôi" />
       <PayrollWorkspace branches={[]} canManagePayroll={false} />
     </>
   );

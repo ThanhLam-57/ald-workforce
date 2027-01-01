@@ -16,15 +16,13 @@ import {
   uploadStaffPrivateDocument,
   type StaffPrivateDocumentKind,
 } from "./private-document-upload";
-import {
-  apiErrorMessage,
-  staffProfileFieldErrorsFrom,
-} from "./staff-profile-field-errors";
+import { apiErrorMessage, staffProfileFieldErrorsFrom } from "./staff-profile-field-errors";
 import {
   StaffProfileFields,
   type StaffProfileEditorValues,
   type StaffProfileFieldErrors,
 } from "./staff-profile-fields";
+import { FilterField, PageToolbar, TabBar } from "./page-ui";
 import type { StaffWorkspaceCapabilities } from "./staff-workspace-capabilities";
 
 type Option = Readonly<{ id: string; label: string }>;
@@ -46,11 +44,11 @@ type EditorState =
     }>
   | Readonly<{ kind: "user-edit" | "user-toggle"; item: AdminUserDto }>;
 
-const tabs: readonly Readonly<{ id: Tab; label: string; description: string }>[] = [
-  { id: "branches", label: "Cơ sở", description: "Điểm vận hành và trạng thái hoạt động" },
-  { id: "staff", label: "Nhân viên", description: "Hồ sơ, việc làm và tài khoản liên kết" },
-  { id: "assignments", label: "Phân công", description: "Khoảng hiệu lực tại từng cơ sở" },
-  { id: "users", label: "Tài khoản", description: "Vai trò và quyền đăng nhập hệ thống" },
+const tabs: readonly Readonly<{ id: Tab; label: string }>[] = [
+  { id: "branches", label: "Cơ sở" },
+  { id: "staff", label: "Nhân viên" },
+  { id: "assignments", label: "Phân công" },
+  { id: "users", label: "Tài khoản" },
 ];
 
 const employmentCategoryLabels = {
@@ -101,6 +99,15 @@ function privateDocumentStatus(value: string | null): string {
   if (value === "REJECTED") return "Tải lên thất bại";
   if (value === "SUPERSEDED") return "Đã được thay thế";
   return "Chưa có";
+}
+
+function documentSummary(staff: AdminStaffDto): string {
+  const missing = [
+    staff.identityDocumentStatus.front === "READY" ? null : "CCCD mặt trước",
+    staff.identityDocumentStatus.back === "READY" ? null : "CCCD mặt sau",
+    staff.bankQrStatus === "READY" ? null : "QR ngân hàng",
+  ].filter((label) => label !== null);
+  return missing.length === 0 ? "Đủ ảnh giấy tờ" : `Thiếu ảnh: ${missing.join(", ")}`;
 }
 
 type IdentityDocument = AdminStaffDto["identityDocuments"][number];
@@ -234,15 +241,15 @@ function Badge({
   tone = "slate",
 }: Readonly<{ children: ReactNode; tone?: "green" | "amber" | "rose" | "sky" | "slate" }>) {
   const tones = {
-    green: "bg-emerald-50 text-emerald-700 ring-emerald-200",
-    amber: "bg-amber-50 text-amber-700 ring-amber-200",
-    rose: "bg-rose-50 text-rose-700 ring-rose-200",
-    sky: "bg-sky-50 text-sky-700 ring-sky-200",
-    slate: "bg-slate-100 text-slate-600 ring-slate-200",
+    green: "bg-brand-100 text-brand-800",
+    amber: "bg-amber-100 text-amber-900",
+    rose: "bg-rose-100 text-rose-800",
+    sky: "bg-slate-100 text-slate-700",
+    slate: "bg-slate-100 text-slate-600",
   } as const;
   return (
     <span
-      className={`inline-flex max-w-full whitespace-normal break-words rounded-full px-2.5 py-1 text-xs font-semibold ring-1 ring-inset [overflow-wrap:anywhere] ${tones[tone]}`}
+      className={`inline-flex max-w-full whitespace-normal break-words rounded-full px-3 py-1 text-[0.8125rem] font-semibold [overflow-wrap:anywhere] ${tones[tone]}`}
     >
       {children}
     </span>
@@ -318,11 +325,8 @@ function Drawer({
       >
         <div className="z-10 flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 bg-white px-4 py-4 sm:px-6 sm:py-5">
           <div className="min-w-0">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-700">
-              Quản trị nền tảng
-            </p>
             <h2
-              className="mt-1 break-words text-xl font-semibold [overflow-wrap:anywhere]"
+              className="break-words text-xl font-semibold [overflow-wrap:anywhere]"
               id="administration-drawer-title"
             >
               {title}
@@ -365,10 +369,10 @@ function ActionButton({
 }>) {
   return (
     <button
-      className={`max-w-full whitespace-normal break-words rounded-lg border px-3 py-2 text-xs font-semibold [overflow-wrap:anywhere] ${
+      className={`max-w-full whitespace-normal break-words rounded-lg border min-h-9 px-3 py-1.5 text-sm font-semibold [overflow-wrap:anywhere] ${
         tone === "warning"
           ? "border-amber-200 bg-amber-50 text-amber-800"
-          : "border-slate-200 text-slate-700 hover:bg-slate-50"
+          : "border-slate-300 text-slate-700 hover:bg-slate-50"
       }`}
       onClick={onClick}
       type="button"
@@ -390,7 +394,7 @@ function CreateForm({
   onSaved: (message: string) => void;
   staff: readonly Option[];
   tab: Tab;
-  }>) {
+}>) {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [staffFieldErrors, setStaffFieldErrors] = useState<StaffProfileFieldErrors>({});
@@ -608,15 +612,15 @@ function CreateForm({
               ))}
             </select>
           </FormField>
-          <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium">
+          <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm font-medium">
             <input name="canManagePayroll" type="checkbox" />
-            Được phép quản lý Payroll toàn công ty
+            Được phép quản lý bảng lương toàn công ty
           </label>
         </>
       ) : null}
 
       {error ? (
-        <p className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700" role="alert">
+        <p className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700" role="alert">
           {error}
         </p>
       ) : null}
@@ -851,7 +855,7 @@ function MutationForm({
     <form className="grid gap-4" onSubmit={submit}>
       {editor.kind === "branch-edit" ? (
         <>
-          <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
+          <div className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
             Mã cơ sở <strong>{editor.item.code}</strong> không đổi sau khi tạo.
           </div>
           <FormField label="Tên cơ sở">
@@ -864,7 +868,7 @@ function MutationForm({
       ) : null}
 
       {editor.kind === "branch-toggle" ? (
-        <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+        <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
           {editor.item.isActive
             ? `Cơ sở ${editor.item.code} chỉ có thể ngừng khi không còn phân công hiệu lực. Dữ liệu lịch sử vẫn được giữ nguyên.`
             : `Cơ sở ${editor.item.code} sẽ xuất hiện lại trong các lựa chọn phân công mới.`}
@@ -890,9 +894,9 @@ function MutationForm({
 
       {editor.kind === "staff-terminate" ? (
         <>
-          <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+          <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
             Nhân viên vẫn được chấm công và tính lương trong toàn bộ tháng nghỉ việc. Từ tháng kế
-            tiếp, nhân viên sẽ không còn xuất hiện trong Chấm công và Payroll. Tài khoản liên kết
+            tiếp, nhân viên sẽ không còn xuất hiện trong Chấm công và Bảng lương. Tài khoản liên kết
             cũng sẽ bị vô hiệu hóa.
           </p>
           <FormField label="Ngày nghỉ việc">
@@ -909,7 +913,7 @@ function MutationForm({
       ) : null}
 
       {editor.kind === "staff-archive" ? (
-        <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+        <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
           Hồ sơ {editor.item.staffCode} chỉ được lưu trữ sau khi đã nghỉ việc, không còn phân công
           hiệu lực và không còn tài khoản hoạt động. Đây không phải thao tác xóa.
         </p>
@@ -917,10 +921,10 @@ function MutationForm({
 
       {editor.kind === "assignment-validity" ? (
         <>
-          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-800">
+          <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
             {editor.item.status === "ENDED"
               ? `Phân công của ${editor.item.staff.fullName} tại ${editor.item.branch.code} đã hết hiệu lực. Chọn ngày mới hoặc để trống để kích hoạt lại không thời hạn. Khoảng hiệu lực sẽ được nối liên tục từ ngày bắt đầu cũ.`
-              : `Phân công của ${editor.item.staff.fullName} tại ${editor.item.branch.code}, bắt đầu ${editor.item.effectiveFrom}.`}
+              : `Phân công của ${editor.item.staff.fullName} tại ${editor.item.branch.code}, bắt đầu ${displayBusinessDate(editor.item.effectiveFrom)}.`}
           </p>
           <FormField label="Ngày kết thúc mới (không bắt buộc)">
             <input
@@ -938,9 +942,9 @@ function MutationForm({
 
       {editor.kind === "assignment-transfer" ? (
         <>
-          <p className="rounded-xl bg-sky-50 p-3 text-sm text-sky-800">
-            Hệ thống sẽ đóng phân công tại {editor.item.branch.code} và tạo phân công mới trong cùng
-            transaction.
+          <p className="rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
+            Hệ thống sẽ đóng phân công tại {editor.item.branch.code} và tạo phân công mới từ ngày
+            chuyển.
           </p>
           <FormField label="Cơ sở nhận">
             <select name="targetBranchId" required>
@@ -973,16 +977,16 @@ function MutationForm({
       ) : null}
 
       {editor.kind === "assignment-cancel" ? (
-        <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-          Phân công bắt đầu ngày {editor.item.effectiveFrom} sẽ được đánh dấu đã hủy và vẫn còn
-          trong lịch sử.
+        <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
+          Phân công bắt đầu ngày {displayBusinessDate(editor.item.effectiveFrom)} sẽ được đánh dấu
+          đã hủy và vẫn còn trong lịch sử.
         </p>
       ) : null}
 
       {editor.kind === "user-edit" ? (
         <>
-          <p className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
-            {editor.item.username ?? editor.item.email} · {editor.item.email}
+          <p className="rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+            {editor.item.name}, {editor.item.email}
           </p>
           <FormField label="Vai trò">
             <select defaultValue={editor.item.role} name="role">
@@ -1003,27 +1007,27 @@ function MutationForm({
               ))}
             </select>
           </FormField>
-          <label className="flex items-center gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm font-medium">
+          <label className="flex items-center gap-3 rounded-lg border border-slate-200 p-3 text-sm font-medium">
             <input
               defaultChecked={editor.item.canManagePayroll}
               name="canManagePayroll"
               type="checkbox"
             />
-            Được phép quản lý Payroll toàn công ty
+            Được phép quản lý bảng lương toàn công ty
           </label>
         </>
       ) : null}
 
       {editor.kind === "user-toggle" ? (
-        <p className="rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
+        <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-800">
           {editor.item.active
-            ? "Tài khoản sẽ bị khóa và toàn bộ phiên đăng nhập hiện tại bị thu hồi. Không thể tự khóa hoặc khóa GM hoạt động cuối cùng."
+            ? "Tài khoản sẽ bị khóa và toàn bộ phiên đăng nhập hiện tại bị thu hồi. Không thể tự khóa hoặc khóa Tổng quản lý hoạt động cuối cùng."
             : "Tài khoản sẽ được phép đăng nhập lại với vai trò hiện tại."}
         </p>
       ) : null}
 
       {error ? (
-        <div className="rounded-xl bg-rose-50 p-3 text-sm text-rose-700" role="alert">
+        <div className="rounded-lg bg-rose-50 p-3 text-sm text-rose-700" role="alert">
           <p>{error}</p>
           {conflict ? (
             <button className="mt-2 font-semibold underline" onClick={onReload} type="button">
@@ -1046,16 +1050,16 @@ function TableShell({
     return (
       <div aria-live="polite" className="grid gap-3 py-6">
         {[1, 2, 3, 4].map((item) => (
-          <div className="h-14 animate-pulse rounded-xl bg-slate-100" key={item} />
+          <div className="h-14 animate-pulse rounded-lg bg-slate-100" key={item} />
         ))}
       </div>
     );
   }
   if (empty) {
     return (
-      <div className="rounded-2xl border border-dashed border-slate-300 px-6 py-14 text-center">
+      <div className="rounded-lg bg-slate-50 p-4">
         <p className="font-semibold text-slate-800">Không có dữ liệu phù hợp</p>
-        <p className="mt-1 text-sm text-slate-500">Hãy đổi bộ lọc hoặc tạo bản ghi mới.</p>
+        <p className="mt-1 text-sm text-slate-500">Hãy đổi bộ lọc hoặc thêm mới.</p>
       </div>
     );
   }
@@ -1072,35 +1076,35 @@ function BranchRows({
   return (
     <>
       <div className="hidden overflow-x-auto md:block">
-        <table className="min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+        <table className="attendance-table attendance-table-roomy min-w-[60rem] text-left text-sm">
+          <thead>
             <tr>
-              <th className="px-4 py-3">Cơ sở</th>
-              <th className="px-4 py-3">Địa chỉ</th>
-              <th className="px-4 py-3">Nhân viên</th>
-              <th className="px-4 py-3">Quản lý</th>
-              <th className="px-4 py-3">Trạng thái</th>
-              <th className="px-4 py-3">Cập nhật</th>
-              <th className="px-4 py-3">Thao tác</th>
+              <th>Cơ sở</th>
+              <th>Địa chỉ</th>
+              <th>Nhân viên</th>
+              <th>Quản lý</th>
+              <th>Trạng thái</th>
+              <th>Cập nhật</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item) => (
-              <tr className="border-t border-slate-100" key={item.id}>
-                <td className="px-4 py-4">
+              <tr key={item.id}>
+                <td>
                   <strong>{item.code}</strong>
                   <span className="ml-2 text-slate-600">{item.name}</span>
                 </td>
-                <td className="max-w-xs px-4 py-4 text-slate-600">{item.address ?? "—"}</td>
-                <td className="px-4 py-4">{item.activeStaffCount}</td>
-                <td className="px-4 py-4">{item.activeManagerCount}</td>
-                <td className="px-4 py-4">
+                <td className="max-w-xs">{item.address ?? "–"}</td>
+                <td>{item.activeStaffCount}</td>
+                <td>{item.activeManagerCount}</td>
+                <td>
                   <Badge tone={item.isActive ? "green" : "slate"}>
                     {item.isActive ? "Hoạt động" : "Ngừng hoạt động"}
                   </Badge>
                 </td>
-                <td className="px-4 py-4 text-slate-500">{dateTime(item.updatedAt)}</td>
-                <td className="px-4 py-4">
+                <td className="text-slate-600">{dateTime(item.updatedAt)}</td>
+                <td>
                   <div className="flex min-w-max gap-2">
                     <ActionButton onClick={() => onAction({ kind: "branch-edit", item })}>
                       Sửa
@@ -1120,7 +1124,7 @@ function BranchRows({
       </div>
       <div className="grid gap-3 md:hidden">
         {items.map((item) => (
-          <article className="rounded-xl border border-slate-200 p-4" key={item.id}>
+          <article className="border-b border-slate-200 pb-4" key={item.id}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-semibold">{item.code}</p>
@@ -1132,7 +1136,7 @@ function BranchRows({
             </div>
             <p className="mt-3 text-sm text-slate-500">{item.address ?? "Chưa có địa chỉ"}</p>
             <p className="mt-2 text-sm">
-              {item.activeStaffCount} nhân viên · {item.activeManagerCount} quản lý
+              {item.activeStaffCount} nhân viên, {item.activeManagerCount} quản lý
             </p>
             <div className="mt-4 flex gap-2">
               <ActionButton onClick={() => onAction({ kind: "branch-edit", item })}>
@@ -1154,8 +1158,8 @@ function BranchRows({
 
 function ProfileSection({ children, title }: Readonly<{ children: ReactNode; title: string }>) {
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-4">
-      <h3 className="text-base font-semibold text-slate-900">{title}</h3>
+    <section className="min-w-0">
+      <h3 className="border-b-2 border-brand-700 pb-1.5 text-base font-semibold">{title}</h3>
       <div className="mt-3">{children}</div>
     </section>
   );
@@ -1163,9 +1167,9 @@ function ProfileSection({ children, title }: Readonly<{ children: ReactNode; tit
 
 function ProfileInfo({ label, children }: Readonly<{ label: string; children: ReactNode }>) {
   return (
-    <div className="min-w-0 rounded-lg bg-slate-50 p-3">
-      <dt className="text-xs font-semibold uppercase tracking-wide text-slate-500">{label}</dt>
-      <dd className="mt-1 break-words text-sm text-slate-900 [overflow-wrap:anywhere]">
+    <div className="min-w-0">
+      <dt className="text-[0.8125rem] text-slate-500">{label}</dt>
+      <dd className="break-words text-[0.9375rem] text-slate-900 [overflow-wrap:anywhere]">
         {children}
       </dd>
     </div>
@@ -1187,7 +1191,7 @@ function PrivateDocumentMetadataCard({
       : { kind: "BANK_QR", title, document }
     : null;
   return (
-    <article className="min-w-0 rounded-xl border border-slate-200 bg-slate-50 p-4">
+    <article className="min-w-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <h4 className="font-semibold text-slate-900">{title}</h4>
         <Badge
@@ -1245,7 +1249,7 @@ function PrivateDocumentMetadataCard({
       )}
       {source && document?.status === "READY" ? (
         <button
-          className="mt-4 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800 hover:bg-sky-100"
+          className="mt-4 rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800 hover:bg-brand-100"
           onClick={() => onView(source)}
           type="button"
         >
@@ -1317,16 +1321,14 @@ function AssignmentMachineCodeEditor({
           value={value}
         />
       </label>
-      <p className="text-xs text-slate-500">
-        Mã được lưu dạng chuỗi nên giữ nguyên số 0 ở đầu.
-      </p>
+      <p className="text-xs text-slate-500">Mã được lưu dạng chuỗi nên giữ nguyên số 0 ở đầu.</p>
       {error ? (
         <p className="text-xs text-rose-700" role="alert">
           {error}
         </p>
       ) : null}
       <button
-        className="justify-self-start rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-xs font-semibold text-sky-800 disabled:opacity-50"
+        className="justify-self-start rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-xs font-semibold text-brand-800 disabled:opacity-50"
         disabled={pending || value.trim() === assignment.attendanceMachineCode}
         type="submit"
       >
@@ -1401,7 +1403,7 @@ function AdministrationScheduleEditor({
       scheduledEndMinutes === null ||
       requiredLiveMinutes === null
     ) {
-      setError("Giờ ca và thời lượng Live phải đúng định dạng HH:mm.");
+      setError("Giờ ca và thời lượng Live phải đúng dạng giờ:phút, ví dụ 06:00.");
       return;
     }
 
@@ -1438,7 +1440,7 @@ function AdministrationScheduleEditor({
   }
 
   return (
-    <form className="mb-4 rounded-xl border border-slate-200 bg-slate-50 p-4" onSubmit={(event) => void save(event)}>
+    <form className="mb-5 border-b border-slate-200 pb-5" onSubmit={(event) => void save(event)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-semibold">{form.id ? "Sửa ca hiện tại" : "Thêm ca mới"}</h4>
         <div className="flex flex-wrap gap-2">
@@ -1474,7 +1476,7 @@ function AdministrationScheduleEditor({
             value={form.name}
           />
         </FormField>
-        <FormField label="Check-in chuẩn">
+        <FormField label="Giờ vào">
           <input
             onChange={(event) => update("scheduledStart", event.target.value)}
             required
@@ -1482,7 +1484,7 @@ function AdministrationScheduleEditor({
             value={form.scheduledStart}
           />
         </FormField>
-        <FormField label="Check-out chuẩn">
+        <FormField label="Giờ ra">
           <input
             onChange={(event) => update("scheduledEnd", event.target.value)}
             required
@@ -1490,7 +1492,7 @@ function AdministrationScheduleEditor({
             value={form.scheduledEnd}
           />
         </FormField>
-        <FormField label="Live cơ bản (HH:mm)">
+        <FormField label="Live tối thiểu (giờ:phút)">
           <input
             inputMode="numeric"
             onChange={(event) => update("requiredLive", event.target.value)}
@@ -1588,7 +1590,7 @@ function AdminPrivateDocumentUpload({
         }}
         type="file"
       />
-      {status ? <p className="mt-1 text-xs text-sky-700">{status}</p> : null}
+      {status ? <p className="mt-1 text-xs text-brand-700">{status}</p> : null}
       {error ? (
         <p className="mt-1 text-xs text-rose-700" role="alert">
           {error}
@@ -1689,12 +1691,12 @@ function AdminStaffProfile({
   }
 
   return (
-    <div className="space-y-4" data-testid="administration-staff-profile">
-      <div className="flex flex-wrap items-start justify-between gap-3 rounded-xl bg-slate-50 p-4">
+    <div className="space-y-8" data-testid="administration-staff-profile">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="break-words text-lg font-semibold">{staff.fullName}</p>
           <p className="break-words text-sm text-slate-600">
-            {staff.staffCode} · {optionalText(staff.jobTitle)}
+            {staff.staffCode}, {optionalText(staff.jobTitle)}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1718,7 +1720,7 @@ function AdminStaffProfile({
         </div>
       </div>
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div className="grid gap-x-8 gap-y-8 lg:grid-cols-2">
         <ProfileSection title="Thông tin định danh">
           <dl className="grid gap-3 sm:grid-cols-2">
             <ProfileInfo label="Họ và tên">{staff.fullName}</ProfileInfo>
@@ -1756,7 +1758,7 @@ function AdminStaffProfile({
                     const url = new URL(staff.facebookUrl);
                     return url.protocol === "https:" || url.protocol === "http:" ? (
                       <a
-                        className="text-sky-700 underline"
+                        className="text-brand-700 underline"
                         href={url.toString()}
                         rel="noopener noreferrer"
                         target="_blank"
@@ -1807,11 +1809,11 @@ function AdminStaffProfile({
             </ProfileInfo>
             <ProfileInfo label="Lương cơ bản">{money(staff.baseSalaryAmount)} ₫</ProfileInfo>
             <ProfileInfo label="Level hiện tại">
-              {staff.level ? `${staff.level.code} · ${staff.level.name}` : "Chưa cập nhật"}
+              {staff.level ? `${staff.level.code} — ${staff.level.name}` : "Chưa cập nhật"}
             </ProfileInfo>
             <ProfileInfo label="Tài khoản hệ thống">
               {staff.user
-                ? `${staff.user.username ?? "Chưa có username"} · ${
+                ? `${staff.user.username ?? "Chưa có tên đăng nhập"}, ${
                     staff.user.active ? "đang hoạt động" : "đã vô hiệu hóa"
                   }`
                 : "Chưa liên kết"}
@@ -1832,12 +1834,12 @@ function AdminStaffProfile({
           {staff.currentAssignments.length ? (
             <ul className="space-y-2 text-sm">
               {staff.currentAssignments.map((assignment) => (
-                <li className="rounded-lg bg-slate-50 p-3" key={assignment.id}>
+                <li className="border-b border-slate-200 pb-3" key={assignment.id}>
                   <strong>
                     {assignment.branchCode} — {assignment.branchName}
                   </strong>
                   <p className="mt-1 text-slate-600">
-                    {assignmentTypeLabels[assignment.assignmentType]} · Mã máy:{" "}
+                    {assignmentTypeLabels[assignment.assignmentType]}, mã máy{" "}
                     {assignment.attendanceMachineCode ?? "chưa có"}
                   </p>
                   {assignment.assignmentType === "MEMBER" && mayEdit ? (
@@ -1861,32 +1863,32 @@ function AdminStaffProfile({
       <ProfileSection title="Lịch sử chuyển cơ sở">
         {staff.assignmentHistory.length ? (
           <div className="overflow-x-auto">
-            <table className="min-w-[780px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <table className="attendance-table attendance-table-roomy min-w-[780px] text-left text-sm">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2">Cơ sở</th>
-                  <th className="px-3 py-2">Loại phân công</th>
-                  <th className="px-3 py-2">Mã máy chấm công</th>
-                  <th className="px-3 py-2">Từ ngày</th>
-                  <th className="px-3 py-2">Đến ngày</th>
-                  <th className="px-3 py-2">Trạng thái</th>
+                  <th>Cơ sở</th>
+                  <th>Loại phân công</th>
+                  <th>Mã máy chấm công</th>
+                  <th>Từ ngày</th>
+                  <th>Đến ngày</th>
+                  <th>Trạng thái</th>
                 </tr>
               </thead>
               <tbody>
                 {staff.assignmentHistory.map((assignment) => (
-                  <tr className="border-t border-slate-100" key={assignment.id}>
-                    <td className="px-3 py-3">
+                  <tr key={assignment.id}>
+                    <td>
                       {assignment.branchCode} — {assignment.branchName}
                     </td>
-                    <td className="px-3 py-3">{assignmentTypeLabels[assignment.assignmentType]}</td>
-                    <td className="px-3 py-3">{assignment.attendanceMachineCode ?? "Chưa có"}</td>
-                    <td className="px-3 py-3">{displayBusinessDate(assignment.effectiveFrom)}</td>
-                    <td className="px-3 py-3">
+                    <td>{assignmentTypeLabels[assignment.assignmentType]}</td>
+                    <td>{assignment.attendanceMachineCode ?? "Chưa có"}</td>
+                    <td>{displayBusinessDate(assignment.effectiveFrom)}</td>
+                    <td>
                       {assignment.effectiveTo
                         ? displayBusinessDate(assignment.effectiveTo)
                         : "Hiện tại"}
                     </td>
-                    <td className="px-3 py-3">
+                    <td>
                       <Badge tone={assignment.status === "CURRENT" ? "green" : "slate"}>
                         {assignmentStatusLabels[assignment.status]}
                       </Badge>
@@ -1912,30 +1914,30 @@ function AdminStaffProfile({
         ) : null}
         {staff.scheduleHistory.length ? (
           <div className="overflow-x-auto">
-            <table className="min-w-[740px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+            <table className="attendance-table attendance-table-roomy min-w-[740px] text-left text-sm">
+              <thead>
                 <tr>
-                  <th className="px-3 py-2">Tên ca</th>
-                  <th className="px-3 py-2">Check-in chuẩn</th>
-                  <th className="px-3 py-2">Check-out chuẩn</th>
-                  <th className="px-3 py-2">Live cơ bản</th>
-                  <th className="px-3 py-2">Hiệu lực</th>
+                  <th>Tên ca</th>
+                  <th>Giờ vào</th>
+                  <th>Giờ ra</th>
+                  <th>Live tối thiểu</th>
+                  <th>Hiệu lực</th>
                 </tr>
               </thead>
               <tbody>
                 {staff.scheduleHistory.map((schedule) => (
-                  <tr className="border-t border-slate-100" key={schedule.id}>
-                    <td className="px-3 py-3">
+                  <tr key={schedule.id}>
+                    <td>
                       {schedule.name}
                       {schedule.spansNextDay ? (
                         <span className="ml-1 text-xs text-slate-500">(qua ngày)</span>
                       ) : null}
                     </td>
-                    <td className="px-3 py-3">{minutesAsTime(schedule.scheduledStartMinutes)}</td>
-                    <td className="px-3 py-3">{minutesAsTime(schedule.scheduledEndMinutes)}</td>
-                    <td className="px-3 py-3">{minutesAsTime(schedule.requiredLiveMinutes)}</td>
-                    <td className="px-3 py-3">
-                      {displayBusinessDate(schedule.effectiveFrom)} —{" "}
+                    <td>{minutesAsTime(schedule.scheduledStartMinutes)}</td>
+                    <td>{minutesAsTime(schedule.scheduledEndMinutes)}</td>
+                    <td>{minutesAsTime(schedule.requiredLiveMinutes)}</td>
+                    <td>
+                      {displayBusinessDate(schedule.effectiveFrom)} đến{" "}
                       {schedule.effectiveTo
                         ? displayBusinessDate(schedule.effectiveTo)
                         : "hiện tại"}
@@ -2002,7 +2004,7 @@ function AdminStaffProfile({
             onClick={closePreview}
             type="button"
           />
-          <div className="relative z-10 flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+          <div className="relative z-10 flex max-h-[90dvh] w-full max-w-5xl flex-col overflow-hidden rounded-xl bg-white shadow-2xl">
             <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-slate-200 p-4">
               <div className="min-w-0">
                 <h3 className="break-words font-semibold">{preview.source.title}</h3>
@@ -2071,7 +2073,7 @@ function AdminStaffProfile({
                     : "Liên kết xem có thời hạn ngắn."}
                 </p>
                 <a
-                  className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800"
+                  className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm font-semibold text-brand-800"
                   href={preview.url}
                   rel="noopener noreferrer"
                   target="_blank"
@@ -2099,46 +2101,46 @@ function StaffRows({
   return (
     <>
       <div className="hidden overflow-x-auto md:block">
-        <table className="min-w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+        <table className="attendance-table attendance-table-roomy min-w-[60rem] text-left text-sm">
+          <thead>
             <tr>
-              <th className="px-4 py-3">Nhân viên</th>
-              <th className="px-4 py-3">Vị trí</th>
-              <th className="px-4 py-3">Cơ sở hiện tại</th>
-              <th className="px-4 py-3">Loại / trạng thái</th>
-              <th className="px-4 py-3">Tài khoản</th>
-              <th className="px-4 py-3">Level</th>
-              <th className="px-4 py-3">Thao tác</th>
+              <th>Nhân viên</th>
+              <th>Vị trí</th>
+              <th>Cơ sở hiện tại</th>
+              <th>Loại / trạng thái</th>
+              <th>Tài khoản</th>
+              <th className="whitespace-nowrap">Level</th>
+              <th>Thao tác</th>
             </tr>
           </thead>
           <tbody>
             {items.map((item) => (
-              <tr className="border-t border-slate-100 align-top" key={item.id}>
-                <td className="px-4 py-4">
+              <tr className="align-top" key={item.id}>
+                <td>
                   <strong>{item.staffCode}</strong>
                   <p>{item.fullName}</p>
-                  <p className="text-xs text-slate-500">{item.streamingAlias ?? "Không có ACC"}</p>
+                  <p className="text-xs text-slate-500">{item.streamingAlias ?? "Chưa có ACC"}</p>
                 </td>
-                <td className="px-4 py-4">
+                <td>
                   {item.jobTitle}
-                  <p className="text-xs text-slate-500">{item.email ?? "—"}</p>
+                  <p className="text-xs text-slate-500">{item.email ?? "–"}</p>
                   <p className="text-xs text-slate-500">
                     Lương cơ bản: {money(item.baseSalaryAmount)} ₫
                   </p>
                 </td>
-                <td className="px-4 py-4">
+                <td>
                   {item.currentAssignments.length
                     ? item.currentAssignments
                         .map(
                           ({ branchCode, attendanceMachineCode }) =>
-                            `${branchCode}${attendanceMachineCode ? ` · Máy ${attendanceMachineCode}` : ""}`,
+                            `${branchCode}${attendanceMachineCode ? ` (máy ${attendanceMachineCode})` : ""}`,
                         )
                         .join(", ")
                     : "Chưa phân công"}
                   <p className="mt-1 text-xs text-slate-500">
                     Ca:{" "}
                     {item.currentSchedule
-                      ? `${item.currentSchedule.name} · ${String(
+                      ? `${item.currentSchedule.name}, ${String(
                           Math.floor(item.currentSchedule.scheduledStartMinutes / 60),
                         ).padStart(2, "0")}:${String(
                           item.currentSchedule.scheduledStartMinutes % 60,
@@ -2149,13 +2151,9 @@ function StaffRows({
                         ).padStart(2, "0")}`
                       : "Chưa có"}
                   </p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    CCCD trước: {privateDocumentStatus(item.identityDocumentStatus.front)} · sau:{" "}
-                    {privateDocumentStatus(item.identityDocumentStatus.back)} · QR:{" "}
-                    {privateDocumentStatus(item.bankQrStatus)}
-                  </p>
+                  <p className="mt-1 text-xs text-slate-500">{documentSummary(item)}</p>
                 </td>
-                <td className="px-4 py-4">
+                <td>
                   <p>{employmentCategoryLabels[item.employmentCategory]}</p>
                   <Badge
                     tone={
@@ -2185,7 +2183,7 @@ function StaffRows({
                     </p>
                   ) : null}
                 </td>
-                <td className="px-4 py-4">
+                <td>
                   {item.user ? (
                     <Badge tone={item.user.active ? "sky" : "slate"}>
                       {item.user.username ?? "Đã liên kết"}
@@ -2194,8 +2192,8 @@ function StaffRows({
                     "Chưa có"
                   )}
                 </td>
-                <td className="px-4 py-4">{item.level?.code ?? "—"}</td>
-                <td className="px-4 py-4">
+                <td>{item.level?.code ?? "–"}</td>
+                <td>
                   <div className="flex min-w-max flex-wrap gap-2">
                     <ActionButton onClick={() => onView(item)}>Xem hồ sơ</ActionButton>
                     {item.archivedAt ? (
@@ -2242,11 +2240,11 @@ function StaffRows({
       </div>
       <div className="grid gap-3 md:hidden">
         {items.map((item) => (
-          <article className="rounded-xl border border-slate-200 p-4" key={item.id}>
+          <article className="border-b border-slate-200 pb-4" key={item.id}>
             <div className="flex items-start justify-between gap-3">
               <div>
                 <p className="font-semibold">
-                  {item.staffCode} · {item.fullName}
+                  {item.staffCode} — {item.fullName}
                 </p>
                 <p className="text-sm text-slate-500">{item.jobTitle}</p>
                 <p className="text-sm text-slate-500">
@@ -2272,20 +2270,17 @@ function StaffRows({
               {item.currentAssignments
                 .map(
                   ({ branchCode, attendanceMachineCode }) =>
-                    `${branchCode}${attendanceMachineCode ? ` · Máy ${attendanceMachineCode}` : ""}`,
+                    `${branchCode}${attendanceMachineCode ? ` (máy ${attendanceMachineCode})` : ""}`,
                 )
                 .join(", ") || "Chưa phân công"}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              Ca: {item.currentSchedule?.name ?? "Chưa có"} · CCCD trước:{" "}
-              {privateDocumentStatus(item.identityDocumentStatus.front)} · CCCD sau:{" "}
-              {privateDocumentStatus(item.identityDocumentStatus.back)} · QR:{" "}
-              {privateDocumentStatus(item.bankQrStatus)}
+              Ca: {item.currentSchedule?.name ?? "Chưa có"}. {documentSummary(item)}
             </p>
             <div className="mt-4 flex flex-wrap gap-2">
               <ActionButton onClick={() => onView(item)}>Xem hồ sơ</ActionButton>
               {item.archivedAt ? (
-                <Badge tone="slate">Đã lưu trữ · chỉ xem</Badge>
+                <Badge tone="slate">Đã lưu trữ, chỉ xem</Badge>
               ) : item.employmentStatus !== "TERMINATED" ? (
                 <>
                   <ActionButton onClick={() => onAction({ kind: "staff-edit", item })}>
@@ -2333,37 +2328,38 @@ export function AssignmentRows({
 }>) {
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full text-left text-sm">
-        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+      <table className="attendance-table attendance-table-roomy min-w-[60rem] text-left text-sm">
+        <thead>
           <tr>
-            <th className="px-4 py-3">Nhân viên</th>
-            <th className="px-4 py-3">Cơ sở</th>
-            <th className="px-4 py-3">Loại</th>
-            <th className="px-4 py-3">Hiệu lực</th>
-            <th className="px-4 py-3">Trạng thái</th>
-            <th className="px-4 py-3">Thao tác</th>
+            <th>Nhân viên</th>
+            <th>Cơ sở</th>
+            <th>Loại</th>
+            <th>Hiệu lực</th>
+            <th>Trạng thái</th>
+            <th>Thao tác</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr className="border-t border-slate-100" key={item.id}>
-              <td className="px-4 py-4">
+            <tr key={item.id}>
+              <td>
                 <strong>{item.staff.staffCode}</strong>
                 <p>{item.staff.fullName}</p>
               </td>
-              <td className="px-4 py-4">
-                {item.branch.code} · {item.branch.name}
+              <td>
+                {item.branch.code} — {item.branch.name}
               </td>
-              <td className="px-4 py-4">
+              <td>
                 {assignmentTypeLabels[item.assignmentType]}
                 {item.attendanceMachineCode ? (
                   <p className="text-xs text-slate-500">Máy: {item.attendanceMachineCode}</p>
                 ) : null}
               </td>
-              <td className="px-4 py-4">
-                {item.effectiveFrom} → {item.effectiveTo ?? "Không thời hạn"}
+              <td>
+                {displayBusinessDate(item.effectiveFrom)} đến{" "}
+                {item.effectiveTo ? displayBusinessDate(item.effectiveTo) : "không thời hạn"}
               </td>
-              <td className="px-4 py-4">
+              <td>
                 <Badge
                   tone={
                     item.status === "CURRENT"
@@ -2376,7 +2372,7 @@ export function AssignmentRows({
                   {assignmentStatusLabels[item.status]}
                 </Badge>
               </td>
-              <td className="px-4 py-4">
+              <td>
                 <div className="flex min-w-max gap-2">
                   {item.status === "CURRENT" ? (
                     <>
@@ -2406,7 +2402,7 @@ export function AssignmentRows({
                       Kích hoạt lại
                     </ActionButton>
                   ) : null}
-                  {item.status === "CANCELLED" ? "—" : null}
+                  {item.status === "CANCELLED" ? "–" : null}
                 </div>
               </td>
             </tr>
@@ -2426,40 +2422,40 @@ function UserRows({
 }>) {
   return (
     <div className="overflow-x-auto">
-      <table className="min-w-full text-left text-sm">
-        <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+      <table className="attendance-table attendance-table-roomy min-w-[60rem] text-left text-sm">
+        <thead>
           <tr>
-            <th className="px-4 py-3">Tài khoản</th>
-            <th className="px-4 py-3">Vai trò</th>
-            <th className="px-4 py-3">Nhân viên liên kết</th>
-            <th className="px-4 py-3">Payroll</th>
-            <th className="px-4 py-3">Trạng thái</th>
-            <th className="px-4 py-3">Thao tác</th>
+            <th>Tài khoản</th>
+            <th>Vai trò</th>
+            <th>Nhân viên liên kết</th>
+            <th>Bảng lương</th>
+            <th>Trạng thái</th>
+            <th>Thao tác</th>
           </tr>
         </thead>
         <tbody>
           {items.map((item) => (
-            <tr className="border-t border-slate-100" key={item.id}>
-              <td className="px-4 py-4">
+            <tr key={item.id}>
+              <td>
                 <strong>{item.name}</strong>
-                <p>{item.username ?? "—"}</p>
+                <p>{item.username ?? "–"}</p>
                 <p className="text-xs text-slate-500">{item.email}</p>
               </td>
-              <td className="px-4 py-4">{roleLabels[item.role]}</td>
-              <td className="px-4 py-4">
-                {item.staff ? `${item.staff.staffCode} · ${item.staff.fullName}` : "Chưa liên kết"}
+              <td>{roleLabels[item.role]}</td>
+              <td>
+                {item.staff ? `${item.staff.staffCode} — ${item.staff.fullName}` : "Chưa liên kết"}
               </td>
-              <td className="px-4 py-4">
+              <td>
                 {item.role === "GENERAL_MANAGER" || item.canManagePayroll
                   ? "Được quản lý"
                   : "Không"}
               </td>
-              <td className="px-4 py-4">
+              <td>
                 <Badge tone={item.active ? "green" : "slate"}>
                   {item.active ? "Hoạt động" : "Vô hiệu hóa"}
                 </Badge>
               </td>
-              <td className="px-4 py-4">
+              <td>
                 <div className="flex min-w-max gap-2">
                   <ActionButton onClick={() => onAction({ kind: "user-edit", item })}>
                     Sửa
@@ -2581,309 +2577,270 @@ export function AdministrationWorkspace({
       : null;
 
   return (
-    <div className="mt-8 space-y-5">
-      <div className="overflow-x-auto border-b border-slate-200">
-        <div aria-label="Loại dữ liệu quản trị" className="flex min-w-max gap-1" role="tablist">
-          {tabs.map((item) => (
-            <button
-              aria-selected={item.id === tab}
-              className={`border-b-2 px-4 py-3 text-left text-sm transition ${
-                item.id === tab
-                  ? "border-sky-700 font-semibold text-sky-800"
-                  : "border-transparent text-slate-500 hover:text-slate-900"
-              }`}
-              key={item.id}
-              onClick={() => selectTab(item.id)}
-              role="tab"
-              type="button"
-            >
-              <span className="block">{item.label}</span>
-              <span className="mt-0.5 hidden text-xs font-normal text-slate-400 lg:block">
-                {item.description}
-              </span>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
-        <div className="flex flex-col gap-4 border-b border-slate-200 p-5 lg:flex-row lg:items-end lg:justify-between">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.16em] text-slate-400">
-              {currentTab.label}
-            </p>
-            <h2 className="mt-1 text-xl font-semibold">{currentTab.description}</h2>
-            {data ? (
-              <p className="mt-1 text-sm text-slate-500">{data.total} bản ghi phù hợp</p>
-            ) : null}
-          </div>
-          <div className="flex flex-wrap gap-2">
+    <div className="min-w-0">
+      <PageToolbar
+        actions={
+          <>
             <Button
               onClick={() => updateParams({ showHidden: showHidden ? null : "true", page: null })}
               variant="secondary"
             >
               {tab === "assignments"
                 ? showHidden
-                  ? "Ẩn phân công đã kết thúc/hủy"
-                  : "Xem phân công đã kết thúc/hủy"
+                  ? "Ẩn phân công đã kết thúc"
+                  : "Xem cả phân công đã kết thúc"
                 : showHidden
-                  ? "Ẩn dữ liệu ngừng hoạt động"
-                  : "Xem dữ liệu đã ẩn"}
+                  ? "Ẩn mục ngừng hoạt động"
+                  : "Xem cả mục ngừng hoạt động"}
             </Button>
             <Button onClick={() => setDrawerOpen(true)}>
               Thêm {currentTab.label.toLowerCase()}
             </Button>
-          </div>
-        </div>
+          </>
+        }
+        title="Quản trị nền tảng"
+      />
+      <TabBar active={tab} label="Loại dữ liệu quản trị" onChange={selectTab} options={tabs} />
 
-        <div className="space-y-4 border-b border-slate-200 p-5">
-          <form className="flex flex-col gap-3 sm:flex-row" onSubmit={submitSearch}>
-            <label className="flex-1 text-sm font-medium text-slate-700">
-              Tìm kiếm
-              <input
-                className="mt-1 w-full"
-                defaultValue={searchParams.get("search") ?? ""}
-                key={`${tab}-${searchParams.get("search") ?? ""}`}
-                name="search"
-                placeholder={
-                  tab === "staff"
-                    ? "Mã, tên, alias hoặc email"
-                    : tab === "users"
-                      ? "Tên, username hoặc email"
-                      : "Mã hoặc tên"
-                }
-              />
-            </label>
-            <Button className="self-end" type="submit">
-              Tìm
-            </Button>
-          </form>
-
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-            {tab === "branches" ? (
-              <FormField label="Trạng thái">
-                <select
-                  onChange={(event) => updateParams({ status: event.target.value, page: null })}
-                  value={searchParams.get("status") ?? "ALL"}
-                >
-                  <option value="ALL">Tất cả</option>
-                  <option value="ACTIVE">Hoạt động</option>
-                  <option value="INACTIVE">Ngừng hoạt động</option>
-                </select>
-              </FormField>
-            ) : null}
-            {tab === "staff" ? (
-              <>
-                <FormField label="Trạng thái việc làm">
-                  <select
-                    onChange={(event) =>
-                      updateParams({ employmentStatus: event.target.value, page: null })
-                    }
-                    value={searchParams.get("employmentStatus") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    {Object.entries(employmentStatusLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-                <FormField label="Loại nhân sự">
-                  <select
-                    onChange={(event) =>
-                      updateParams({ employmentCategory: event.target.value, page: null })
-                    }
-                    value={searchParams.get("employmentCategory") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    {Object.entries(employmentCategoryLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              </>
-            ) : null}
-            {tab === "assignments" ? (
-              <>
-                <FormField label="Hiệu lực">
-                  <select
-                    onChange={(event) => updateParams({ status: event.target.value, page: null })}
-                    value={searchParams.get("status") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    {Object.entries(assignmentStatusLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-                <FormField label="Loại phân công">
-                  <select
-                    onChange={(event) =>
-                      updateParams({ assignmentType: event.target.value, page: null })
-                    }
-                    value={searchParams.get("assignmentType") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    {Object.entries(assignmentTypeLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-              </>
-            ) : null}
-            {tab === "users" ? (
-              <>
-                <FormField label="Vai trò">
-                  <select
-                    onChange={(event) => updateParams({ role: event.target.value, page: null })}
-                    value={searchParams.get("role") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    {Object.entries(roleLabels).map(([value, label]) => (
-                      <option key={value} value={value}>
-                        {label}
-                      </option>
-                    ))}
-                  </select>
-                </FormField>
-                <FormField label="Trạng thái">
-                  <select
-                    onChange={(event) => updateParams({ status: event.target.value, page: null })}
-                    value={searchParams.get("status") ?? "ALL"}
-                  >
-                    <option value="ALL">Tất cả</option>
-                    <option value="ACTIVE">Hoạt động</option>
-                    <option value="INACTIVE">Vô hiệu hóa</option>
-                  </select>
-                </FormField>
-              </>
-            ) : null}
-            {tab === "staff" || tab === "assignments" ? (
-              <FormField label="Cơ sở">
-                <select
-                  onChange={(event) => updateParams({ branchId: event.target.value, page: null })}
-                  value={searchParams.get("branchId") ?? ""}
-                >
-                  <option value="">Tất cả cơ sở</option>
-                  {branchOptions.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </FormField>
-            ) : null}
-            {tab === "staff" || tab === "users" ? (
-              <FormField label="Liên kết tài khoản">
-                <select
-                  onChange={(event) => updateParams({ account: event.target.value, page: null })}
-                  value={searchParams.get("account") ?? "ALL"}
-                >
-                  <option value="ALL">Tất cả</option>
-                  <option value="LINKED">Đã liên kết</option>
-                  <option value="UNLINKED">Chưa liên kết</option>
-                </select>
-              </FormField>
-            ) : null}
-            <FormField label="Số dòng">
-              <select
-                onChange={(event) => updateParams({ pageSize: event.target.value, page: null })}
-                value={searchParams.get("pageSize") ?? "20"}
-              >
-                <option value="10">10</option>
-                <option value="20">20</option>
-                <option value="50">50</option>
-                <option value="100">100</option>
-              </select>
-            </FormField>
-          </div>
-        </div>
-
-        {message ? (
-          <p
-            aria-live="polite"
-            className="mx-5 mt-5 rounded-xl bg-emerald-50 p-3 text-sm text-emerald-700"
-          >
-            {message}
-          </p>
+      <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
+        <form
+          className="flex min-w-0 flex-1 basis-full items-end gap-2 md:max-w-96 md:basis-72"
+          onSubmit={submitSearch}
+        >
+          <FilterField className="" label="Tìm kiếm">
+            <input
+              defaultValue={searchParams.get("search") ?? ""}
+              key={`${tab}-${searchParams.get("search") ?? ""}`}
+              name="search"
+              placeholder={
+                tab === "staff"
+                  ? "Mã, tên, ACC hoặc email"
+                  : tab === "users"
+                    ? "Tên, tên đăng nhập hoặc email"
+                    : "Mã hoặc tên"
+              }
+            />
+          </FilterField>
+          <Button className="min-h-11" type="submit" variant="secondary">
+            Tìm
+          </Button>
+        </form>
+        {tab === "branches" ? (
+          <FilterField label="Trạng thái">
+            <select
+              onChange={(event) => updateParams({ status: event.target.value, page: null })}
+              value={searchParams.get("status") ?? "ALL"}
+            >
+              <option value="ALL">Tất cả</option>
+              <option value="ACTIVE">Hoạt động</option>
+              <option value="INACTIVE">Ngừng hoạt động</option>
+            </select>
+          </FilterField>
         ) : null}
-        {error ? (
-          <div className="m-5 rounded-xl bg-rose-50 p-4 text-sm text-rose-700" role="alert">
-            <p>{error}</p>
+        {tab === "staff" ? (
+          <>
+            <FilterField label="Trạng thái việc làm">
+              <select
+                onChange={(event) =>
+                  updateParams({ employmentStatus: event.target.value, page: null })
+                }
+                value={searchParams.get("employmentStatus") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(employmentStatusLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField label="Loại nhân sự">
+              <select
+                onChange={(event) =>
+                  updateParams({ employmentCategory: event.target.value, page: null })
+                }
+                value={searchParams.get("employmentCategory") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(employmentCategoryLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+          </>
+        ) : null}
+        {tab === "assignments" ? (
+          <>
+            <FilterField label="Hiệu lực">
+              <select
+                onChange={(event) => updateParams({ status: event.target.value, page: null })}
+                value={searchParams.get("status") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(assignmentStatusLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField label="Loại phân công">
+              <select
+                onChange={(event) =>
+                  updateParams({ assignmentType: event.target.value, page: null })
+                }
+                value={searchParams.get("assignmentType") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(assignmentTypeLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+          </>
+        ) : null}
+        {tab === "users" ? (
+          <>
+            <FilterField label="Vai trò">
+              <select
+                onChange={(event) => updateParams({ role: event.target.value, page: null })}
+                value={searchParams.get("role") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(roleLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField label="Trạng thái">
+              <select
+                onChange={(event) => updateParams({ status: event.target.value, page: null })}
+                value={searchParams.get("status") ?? "ALL"}
+              >
+                <option value="ALL">Tất cả</option>
+                <option value="ACTIVE">Hoạt động</option>
+                <option value="INACTIVE">Vô hiệu hóa</option>
+              </select>
+            </FilterField>
+          </>
+        ) : null}
+        {tab === "staff" || tab === "assignments" ? (
+          <FilterField label="Cơ sở">
+            <select
+              onChange={(event) => updateParams({ branchId: event.target.value, page: null })}
+              value={searchParams.get("branchId") ?? ""}
+            >
+              <option value="">Tất cả cơ sở</option>
+              {branchOptions.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </FilterField>
+        ) : null}
+        {tab === "staff" || tab === "users" ? (
+          <FilterField label="Liên kết tài khoản">
+            <select
+              onChange={(event) => updateParams({ account: event.target.value, page: null })}
+              value={searchParams.get("account") ?? "ALL"}
+            >
+              <option value="ALL">Tất cả</option>
+              <option value="LINKED">Đã liên kết</option>
+              <option value="UNLINKED">Chưa liên kết</option>
+            </select>
+          </FilterField>
+        ) : null}
+        <FilterField className="basis-24 md:max-w-28" label="Số dòng">
+          <select
+            onChange={(event) => updateParams({ pageSize: event.target.value, page: null })}
+            value={searchParams.get("pageSize") ?? "20"}
+          >
+            <option value="10">10</option>
+            <option value="20">20</option>
+            <option value="50">50</option>
+            <option value="100">100</option>
+          </select>
+        </FilterField>
+      </div>
+
+      {message ? (
+        <p aria-live="polite" className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
+          {message}
+        </p>
+      ) : null}
+      {error ? (
+        <div className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700" role="alert">
+          <p>{error}</p>
+          <button
+            className="mt-2 font-semibold underline"
+            onClick={() => setRefreshKey((value) => value + 1)}
+            type="button"
+          >
+            Thử lại
+          </button>
+        </div>
+      ) : null}
+
+      <div className="mt-5">
+        <TableShell empty={!data || data.items.length === 0} loading={loading}>
+          {tab === "branches" ? (
+            <BranchRows
+              items={(data?.items ?? []) as readonly AdminBranchDto[]}
+              onAction={setEditor}
+            />
+          ) : tab === "staff" ? (
+            <StaffRows
+              items={(data?.items ?? []) as readonly AdminStaffDto[]}
+              onAction={setEditor}
+              onView={(item) => {
+                setDrawerOpen(false);
+                setEditor(null);
+                setProfileStaffId(item.id);
+              }}
+            />
+          ) : tab === "assignments" ? (
+            <AssignmentRows
+              items={(data?.items ?? []) as readonly AdminAssignmentDto[]}
+              onAction={setEditor}
+            />
+          ) : (
+            <UserRows items={(data?.items ?? []) as readonly AdminUserDto[]} onAction={setEditor} />
+          )}
+        </TableShell>
+      </div>
+
+      {data && data.total > 0 ? (
+        <div className="mt-4 flex items-center justify-between text-sm">
+          <p className="text-slate-500">
+            {data.total} mục, trang {data.page}/{totalPages}
+          </p>
+          <div className="flex gap-2">
             <button
-              className="mt-2 font-semibold underline"
-              onClick={() => setRefreshKey((value) => value + 1)}
+              className="min-h-10 rounded-lg border border-slate-300 px-4 font-semibold disabled:opacity-40"
+              disabled={data.page <= 1}
+              onClick={() => updateParams({ page: String(data.page - 1) })}
               type="button"
             >
-              Thử lại
+              Trước
+            </button>
+            <button
+              className="min-h-10 rounded-lg border border-slate-300 px-4 font-semibold disabled:opacity-40"
+              disabled={data.page >= totalPages}
+              onClick={() => updateParams({ page: String(data.page + 1) })}
+              type="button"
+            >
+              Sau
             </button>
           </div>
-        ) : null}
-
-        <div className="p-5">
-          <TableShell empty={!data || data.items.length === 0} loading={loading}>
-            {tab === "branches" ? (
-              <BranchRows
-                items={(data?.items ?? []) as readonly AdminBranchDto[]}
-                onAction={setEditor}
-              />
-            ) : tab === "staff" ? (
-              <StaffRows
-                items={(data?.items ?? []) as readonly AdminStaffDto[]}
-                onAction={setEditor}
-                onView={(item) => {
-                  setDrawerOpen(false);
-                  setEditor(null);
-                  setProfileStaffId(item.id);
-                }}
-              />
-            ) : tab === "assignments" ? (
-              <AssignmentRows
-                items={(data?.items ?? []) as readonly AdminAssignmentDto[]}
-                onAction={setEditor}
-              />
-            ) : (
-              <UserRows
-                items={(data?.items ?? []) as readonly AdminUserDto[]}
-                onAction={setEditor}
-              />
-            )}
-          </TableShell>
         </div>
-
-        {data && data.total > 0 ? (
-          <div className="flex items-center justify-between border-t border-slate-200 px-5 py-4 text-sm">
-            <p className="text-slate-500">
-              Trang {data.page}/{totalPages}
-            </p>
-            <div className="flex gap-2">
-              <button
-                className="rounded-lg border border-slate-200 px-3 py-2 font-semibold disabled:opacity-40"
-                disabled={data.page <= 1}
-                onClick={() => updateParams({ page: String(data.page - 1) })}
-                type="button"
-              >
-                Trước
-              </button>
-              <button
-                className="rounded-lg border border-slate-200 px-3 py-2 font-semibold disabled:opacity-40"
-                disabled={data.page >= totalPages}
-                onClick={() => updateParams({ page: String(data.page + 1) })}
-                type="button"
-              >
-                Sau
-              </button>
-            </div>
-          </div>
-        ) : null}
-      </section>
+      ) : null}
 
       {drawerOpen ? (
         <Drawer onClose={() => setDrawerOpen(false)} title={title}>
@@ -2899,7 +2856,7 @@ export function AdministrationWorkspace({
       {profileStaff ? (
         <Drawer
           onClose={() => setProfileStaffId(null)}
-          title={`Hồ sơ nhân viên · ${profileStaff.fullName}`}
+          title={`Hồ sơ nhân viên: ${profileStaff.fullName}`}
           wide
         >
           <AdminStaffProfile

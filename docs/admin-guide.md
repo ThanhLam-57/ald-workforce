@@ -16,6 +16,10 @@ trong database.
 - Rule đã publish là immutable; thay đổi bằng clone draft, preview impact và effective date.
 - Không cho effective interval overlap.
 - Violation snapshot item/version/amount tại ngày xảy ra; override cần reason.
+- Xem phiếu lương trực tuyến mặc định tắt. GM bật/tắt ở cuối trang Payroll; khi bật, nhân viên
+  Live xem được mọi phiếu đã publish của chính mình. Mỗi lần đổi đều ghi audit.
+- Bấm **Gửi phiếu lương** luôn hiện hộp xác nhận số người, tổng thực nhận và cảnh báo lương 0.
+  Sửa hoặc đồng bộ kỳ đã gửi sẽ tạo bản sửa; nhân viên vẫn xem bản cũ cho tới khi GM gửi lại.
 - Payroll: tạo period → calculate → review → lock → publish. Sau lock chỉ adjustment/revision
   có reason và audit; không sửa snapshot cũ.
 - Kiểm tra anomaly, totals, rule version và employee count trước lock.

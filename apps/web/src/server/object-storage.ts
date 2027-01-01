@@ -183,48 +183,6 @@ async function ensureBucket(): Promise<void> {
   return bucketReady;
 }
 
-export async function createEvidenceUploadUrl(input: {
-  objectKey: string;
-  mimeType: string;
-  sizeBytes: number;
-  checksumSha256: string;
-}) {
-  await ensureBucket();
-  const config = getStorageConfig();
-  const command = new PutObjectCommand({
-    Bucket: config.bucket,
-    Key: input.objectKey,
-    ContentType: input.mimeType,
-    ContentLength: input.sizeBytes,
-    ChecksumSHA256: input.checksumSha256,
-    Metadata: {
-      sha256: input.checksumSha256,
-    },
-  });
-  return {
-    url: await getSignedUrl(config.client, command, {
-      expiresIn: 300,
-      signableHeaders: new Set(["content-type"]),
-      unhoistableHeaders: new Set(["x-amz-checksum-sha256", "x-amz-meta-sha256"]),
-    }),
-    expiresInSeconds: 300,
-    headers: {
-      "Content-Type": input.mimeType,
-      "x-amz-checksum-sha256": input.checksumSha256,
-      "x-amz-meta-sha256": input.checksumSha256,
-    },
-  };
-}
-
-export async function createPrivateUploadUrl(input: {
-  objectKey: string;
-  mimeType: string;
-  sizeBytes: number;
-  checksumSha256: string;
-}) {
-  return createEvidenceUploadUrl(input);
-}
-
 export async function verifyEvidenceObject(input: {
   objectKey: string;
   mimeType: string;

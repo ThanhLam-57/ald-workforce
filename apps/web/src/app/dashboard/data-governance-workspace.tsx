@@ -1,13 +1,18 @@
 "use client";
 
 import type {
+  AdminUserDto,
   AuditLogDto,
   DataExportJobDto,
   ImportJobDto,
   ImportTemplateDefinitionDto,
   PayrollPeriodDto,
 } from "@ald/contracts";
+import { Button, buttonClassName } from "@ald/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { auditActionLabels, auditEntityLabels } from "./audit-labels";
+import { displayMonth, ErrorNote, FilterField, PageToolbar, payrollStatusLabel } from "./page-ui";
 
 type BranchOption = Readonly<{ id: string; code: string; name: string }>;
 
@@ -21,8 +26,34 @@ const exportLabels = {
   BRANCH_MONTHLY: "Báo cáo tháng cơ sở",
   PAYSLIP: "Phiếu lương",
   COMPANY_MONTHLY: "Báo cáo tháng công ty",
-  AUDIT: "Nhật ký audit",
+  AUDIT: "Nhật ký thay đổi",
 } as const;
+
+function byLabel(labels: Readonly<Record<string, string>>): readonly [string, string][] {
+  return Object.entries(labels).sort(([, left], [, right]) => left.localeCompare(right, "vi"));
+}
+
+const sortedActions = byLabel(auditActionLabels);
+const sortedEntities = byLabel(auditEntityLabels);
+
+function currentBusinessMonth(): string {
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Ho_Chi_Minh" })
+    .format(new Date())
+    .slice(0, 7);
+}
+
+/** Danh sách người để lọc nhật ký theo tên thay vì phải dán mã tài khoản. */
+async function loadAllUsers(): Promise<readonly AdminUserDto[]> {
+  const users: AdminUserDto[] = [];
+  for (let page = 1; ; page += 1) {
+    const result = await api<{ items: readonly AdminUserDto[]; total: number }>(
+      `/api/administration/users?showHidden=true&pageSize=100&page=${page}`,
+    );
+    users.push(...result.items);
+    if (result.items.length === 0 || users.length >= result.total) break;
+  }
+  return users.sort((left, right) => left.name.localeCompare(right.name, "vi"));
+}
 
 function dayEndExclusive(value: string): string {
   const start = new Date(`${value}T00:00:00+07:00`);
@@ -47,29 +78,58 @@ async function checksumBase64(file: File): Promise<string> {
 
 function dateTime(value: string | null): string {
   return value
-    ? new Intl.DateTimeFormat("vi-VN", { dateStyle: "short", timeStyle: "short" }).format(
-        new Date(value),
-      )
-    : "—";
+    ? new Intl.DateTimeFormat("vi-VN", {
+        timeZone: "Asia/Ho_Chi_Minh",
+        day: "2-digit",
+        month: "2-digit",
+        year: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+      }).format(new Date(value))
+    : "–";
 }
 
-function StatusBadge({ value }: { value: string }) {
-  const success = ["SUCCEEDED", "VALIDATED"].includes(value);
-  const danger = value === "FAILED";
+const jobStatusLabels: Readonly<
+  Record<ImportJobDto["status"] | DataExportJobDto["status"], string>
+> = {
+  PENDING_UPLOAD: "Chờ tải lên",
+  UPLOADED: "Đã tải lên",
+  VALIDATING: "Đang kiểm tra",
+  VALIDATED: "Đã kiểm tra",
+  COMMITTING: "Đang ghi",
+  SUCCEEDED: "Hoàn tất",
+  FAILED: "Bị lỗi",
+  EXPIRED: "Hết hạn",
+  SUPERSEDED: "Đã thay thế",
+  QUEUED: "Đang chờ",
+  RUNNING: "Đang tạo",
+};
+
+function StatusBadge({ value }: { value: keyof typeof jobStatusLabels }) {
+  const tone =
+    value === "FAILED"
+      ? "bg-rose-100 text-rose-800"
+      : value === "EXPIRED" || value === "SUPERSEDED"
+        ? "bg-slate-100 text-slate-600"
+        : value === "SUCCEEDED" || value === "VALIDATED"
+          ? "bg-brand-100 text-brand-800"
+          : "bg-amber-100 text-amber-900";
   return (
     <span
-      className={`rounded-full px-2 py-1 text-xs font-semibold ${
-        success
-          ? "bg-emerald-100 text-emerald-800"
-          : danger
-            ? "bg-rose-100 text-rose-800"
-            : "bg-sky-100 text-sky-800"
-      }`}
+      className={`inline-flex whitespace-nowrap rounded-full px-3 py-1 text-[0.8125rem] font-semibold ${tone}`}
     >
-      {value}
+      {jobStatusLabels[value]}
     </span>
   );
 }
+
+function auditValue(value: unknown): string {
+  if (value === null || value === undefined || value === "") return "–";
+  return typeof value === "string" ? value : JSON.stringify(value);
+}
+
+const sectionHeading = "border-b-2 border-brand-700 pb-2 text-lg font-semibold";
+const tableClass = "attendance-table attendance-table-roomy text-left text-sm";
 
 export function DataGovernanceWorkspace({
   branches,
@@ -85,6 +145,7 @@ export function DataGovernanceWorkspace({
   const [branchId, setBranchId] = useState(branches[0]?.id ?? "");
   const [file, setFile] = useState<File | null>(null);
   const [mapping, setMapping] = useState<Record<string, string>>({});
+  const [loaded, setLoaded] = useState(false);
   const [importBusy, setImportBusy] = useState(false);
   const [importError, setImportError] = useState<string | null>(null);
 
@@ -92,14 +153,16 @@ export function DataGovernanceWorkspace({
   const [exportTemplate, setExportTemplate] =
     useState<DataExportJobDto["template"]>("BRANCH_MONTHLY");
   const [exportFormat, setExportFormat] = useState<"XLSX" | "CSV">("XLSX");
-  const [month, setMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [month, setMonth] = useState(currentBusinessMonth);
   const [staffId, setStaffId] = useState("");
   const [payrollPeriodId, setPayrollPeriodId] = useState("");
   const [payrollPeriods, setPayrollPeriods] = useState<readonly PayrollPeriodDto[]>([]);
+  const [exportBranchId, setExportBranchId] = useState(branches[0]?.id ?? "");
   const [exportBusy, setExportBusy] = useState(false);
   const [exportError, setExportError] = useState<string | null>(null);
 
-  const [audits, setAudits] = useState<readonly AuditLogDto[]>([]);
+  const [audits, setAudits] = useState<readonly AuditLogDto[] | null>(null);
+  const [auditUsers, setAuditUsers] = useState<readonly AdminUserDto[]>([]);
   const [auditActor, setAuditActor] = useState("");
   const [auditAction, setAuditAction] = useState("");
   const [auditEntity, setAuditEntity] = useState("");
@@ -141,7 +204,7 @@ export function DataGovernanceWorkspace({
       const result = await api<{ items: readonly AuditLogDto[] }>(`/api/audit?${search}`);
       setAudits(result.items);
     } catch (error) {
-      setAuditError(error instanceof Error ? error.message : "Không thể tải audit.");
+      setAuditError(error instanceof Error ? error.message : "Không thể tải nhật ký.");
     }
   }, [
     auditAction,
@@ -160,12 +223,33 @@ export function DataGovernanceWorkspace({
         api<readonly ImportTemplateDefinitionDto[]>("/api/imports/templates").then(setTemplates),
         loadImports(),
         loadExports(),
-      ]).catch((error: unknown) => {
-        setImportError(error instanceof Error ? error.message : "Không thể tải dữ liệu.");
-      });
+      ])
+        .catch((error: unknown) => {
+          setImportError(error instanceof Error ? error.message : "Không thể tải dữ liệu.");
+        })
+        .finally(() => setLoaded(true));
     }, 0);
     return () => window.clearTimeout(timer);
   }, [loadExports, loadImports]);
+
+  useEffect(() => {
+    if (!isGeneralManager) return;
+    let active = true;
+    void loadAllUsers()
+      .then((users) => {
+        if (active) setAuditUsers(users);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setAuditError(
+            error instanceof Error ? error.message : "Không thể tải danh sách người thực hiện.",
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [isGeneralManager]);
 
   useEffect(() => {
     const timer = window.setTimeout(() => void loadAudits(), 0);
@@ -189,7 +273,7 @@ export function DataGovernanceWorkspace({
           setStaffId(selected?.entries[0]?.staff.id ?? "");
         })
         .catch((error: unknown) =>
-          setExportError(error instanceof Error ? error.message : "Không thể tải kỳ lương."),
+          setExportError(error instanceof Error ? error.message : "Không thể tải bảng lương."),
         );
     }, 0);
     return () => window.clearTimeout(timer);
@@ -202,7 +286,7 @@ export function DataGovernanceWorkspace({
 
   async function uploadImport() {
     if (!file) {
-      setImportError("Hãy chọn file XLSX hoặc CSV.");
+      setImportError("Hãy chọn file Excel hoặc CSV.");
       return;
     }
     setImportBusy(true);
@@ -231,18 +315,16 @@ export function DataGovernanceWorkspace({
       });
       let job = created.job;
       if (created.upload) {
-        const upload = await fetch(created.upload.url, {
+        job = await api<ImportJobDto>(created.upload.url, {
           method: "PUT",
           headers: { ...created.upload.headers },
           body: file,
         });
-        if (!upload.ok) throw new Error("Upload private object thất bại.");
-        job = await api<ImportJobDto>(`/api/imports/${job.id}/complete`, { method: "POST" });
       }
       selectImport(job);
       await loadImports();
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "Import upload thất bại.");
+      setImportError(error instanceof Error ? error.message : "Không thể tải file lên.");
     } finally {
       setImportBusy(false);
     }
@@ -261,7 +343,7 @@ export function DataGovernanceWorkspace({
       selectImport(job);
       await loadImports();
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "Preview thất bại.");
+      setImportError(error instanceof Error ? error.message : "Không thể kiểm tra file.");
     } finally {
       setImportBusy(false);
     }
@@ -280,7 +362,7 @@ export function DataGovernanceWorkspace({
       selectImport(job);
       await Promise.all([loadImports(), loadAudits()]);
     } catch (error) {
-      setImportError(error instanceof Error ? error.message : "Commit thất bại.");
+      setImportError(error instanceof Error ? error.message : "Không thể ghi dữ liệu.");
     } finally {
       setImportBusy(false);
     }
@@ -298,7 +380,7 @@ export function DataGovernanceWorkspace({
           format: exportFormat,
           branchId:
             exportTemplate === "BRANCH_MONTHLY" || exportTemplate === "EMPLOYEE_ERROR_REPORT"
-              ? branchId
+              ? exportBranchId
               : null,
           month: exportTemplate === "AUDIT" || exportTemplate === "PAYSLIP" ? undefined : month,
           staffId: exportTemplate === "PAYSLIP" ? staffId : null,
@@ -321,7 +403,7 @@ export function DataGovernanceWorkspace({
       });
       await loadExports();
     } catch (error) {
-      setExportError(error instanceof Error ? error.message : "Không thể tạo export.");
+      setExportError(error instanceof Error ? error.message : "Không thể tạo file.");
     } finally {
       setExportBusy(false);
     }
@@ -336,27 +418,26 @@ export function DataGovernanceWorkspace({
     }
   }
 
-  return (
-    <section className="mt-8 space-y-6" aria-labelledby="data-governance-title">
-      <div>
-        <p className="text-sm font-semibold uppercase tracking-[0.18em] text-indigo-700">
-          Data governance
-        </p>
-        <h2 id="data-governance-title" className="mt-1 text-2xl font-semibold">
-          {isGeneralManager ? "Import, Export Center và Audit" : "Import và Export Center"}
-        </h2>
-        <p className="mt-2 text-sm text-slate-600">
-          Dữ liệu file được kiểm tra checksum, phạm vi cơ sở và formula injection trước khi ghi.
-        </p>
-      </div>
+  const needsExportBranch =
+    exportTemplate === "BRANCH_MONTHLY" || exportTemplate === "EMPLOYEE_ERROR_REPORT";
+  const exportReady =
+    exportTemplate === "AUDIT" ||
+    (Boolean(month) &&
+      (!needsExportBranch || Boolean(exportBranchId)) &&
+      (exportTemplate !== "PAYSLIP" || Boolean(payrollPeriodId && staffId)));
+  const importLabels = new Map(templates.map((item) => [item.template, item.label]));
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6">
-        <h3 className="text-lg font-semibold">1. Import dữ liệu cũ</h3>
-        <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-          <label className="text-sm">
-            Template
+  return (
+    <div className="min-w-0">
+      <PageToolbar title="Nhập, xuất dữ liệu và nhật ký" />
+
+      <section aria-labelledby="import-title" className="mt-5">
+        <h2 className={sectionHeading} id="import-title">
+          Nhập dữ liệu từ file
+        </h2>
+        <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
+          <FilterField className="basis-52 md:max-w-64" label="Loại dữ liệu">
             <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
               value={template}
               onChange={(event) => setTemplate(event.target.value as ImportJobDto["template"])}
             >
@@ -366,275 +447,309 @@ export function DataGovernanceWorkspace({
                 </option>
               ))}
             </select>
-          </label>
-          <label className="text-sm">
-            Cơ sở
-            <select
-              className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2"
-              value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
-            >
-              {isGeneralManager ? <option value="">Toàn công ty / theo file</option> : null}
+          </FilterField>
+          <FilterField className="basis-52 md:max-w-72" label="Cơ sở">
+            <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
+              {isGeneralManager ? <option value="">Toàn công ty hoặc theo file</option> : null}
               {branches.map((branch) => (
                 <option key={branch.id} value={branch.id}>
                   {branch.code} — {branch.name}
                 </option>
               ))}
             </select>
-          </label>
-          <label className="text-sm lg:col-span-2">
-            File XLSX/CSV, tối đa 20 MB
+          </FilterField>
+          <FilterField
+            className="basis-full md:max-w-96 md:basis-72"
+            label="File Excel hoặc CSV, tối đa 20 MB"
+          >
             <input
               accept=".xlsx,.csv"
-              className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2"
+              className="py-2"
               type="file"
               onChange={(event) => setFile(event.target.files?.[0] ?? null)}
             />
-          </label>
-          <button
-            className="self-end rounded-lg bg-indigo-700 px-4 py-2 font-semibold text-white disabled:opacity-50"
-            disabled={importBusy}
+          </FilterField>
+          <Button
+            className="min-h-11"
+            disabled={importBusy || !file}
             onClick={() => void uploadImport()}
             type="button"
           >
-            {importBusy ? "Đang xử lý…" : "Upload và đọc file"}
-          </button>
+            {importBusy ? "Đang xử lý…" : "Tải lên và đọc file"}
+          </Button>
         </div>
-        {importError ? <p className="mt-3 text-sm text-rose-700">{importError}</p> : null}
+        {importError ? <ErrorNote>{importError}</ErrorNote> : null}
 
         {currentImport ? (
-          <div className="mt-5 rounded-xl border border-indigo-100 bg-indigo-50/40 p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <div className="font-medium">{currentImport.originalFileName}</div>
-                <div className="mt-1 text-xs text-slate-500">
-                  {currentImport.totalRows} dòng · checksum{" "}
-                  {currentImport.checksumSha256.slice(0, 12)}…
-                </div>
-              </div>
+          <div className="mt-5 border-t border-slate-200 pt-4">
+            <div className="flex flex-wrap items-center gap-3">
+              <h3 className="break-words font-semibold [overflow-wrap:anywhere]">
+                {currentImport.originalFileName}
+              </h3>
               <StatusBadge value={currentImport.status} />
+              <span className="text-sm text-slate-600">{currentImport.totalRows} dòng</span>
             </div>
             {currentDefinition && currentImport.sourceHeaders.length > 0 ? (
-              <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-3">
-                {currentDefinition.fields.map((target) => (
-                  <label className="text-xs" key={target.key}>
-                    {target.label}
-                    {target.required ? " *" : ""}
-                    <select
-                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-2 text-sm"
-                      value={mapping[target.key] ?? ""}
-                      onChange={(event) =>
-                        setMapping((value) => ({ ...value, [target.key]: event.target.value }))
-                      }
+              <fieldset className="mt-3">
+                <legend className="text-sm text-slate-600">
+                  Chọn cột trong file ứng với từng thông tin. Mục có dấu * là bắt buộc.
+                </legend>
+                <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {currentDefinition.fields.map((target) => (
+                    <FilterField
+                      className=""
+                      key={target.key}
+                      label={`${target.label}${target.required ? " *" : ""}`}
                     >
-                      <option value="">— Không map —</option>
-                      {currentImport.sourceHeaders.map((header) => (
-                        <option key={header} value={header}>
-                          {header}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ))}
-              </div>
+                      <select
+                        value={mapping[target.key] ?? ""}
+                        onChange={(event) =>
+                          setMapping((value) => ({ ...value, [target.key]: event.target.value }))
+                        }
+                      >
+                        <option value="">Không lấy cột này</option>
+                        {currentImport.sourceHeaders.map((header) => (
+                          <option key={header} value={header}>
+                            {header}
+                          </option>
+                        ))}
+                      </select>
+                    </FilterField>
+                  ))}
+                </div>
+              </fieldset>
             ) : null}
-            <div className="mt-4 flex flex-wrap gap-2">
-              <button
-                className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+            {currentImport.status === "VALIDATED" ? (
+              <p className="mt-3 text-sm">
+                {currentImport.validRows} dòng hợp lệ, {currentImport.errorRows} dòng lỗi.
+                {currentImport.errorRows > 0 ? " Cần sửa hết dòng lỗi mới ghi được." : ""}
+              </p>
+            ) : null}
+            {currentImport.errors.length > 0 ? (
+              <ul className="mt-3 max-h-48 overflow-auto border-y border-slate-200 text-sm">
+                {currentImport.errors.slice(0, 20).map((item) => (
+                  <li className="border-b border-slate-100 py-1.5 last:border-0" key={item.id}>
+                    Trang {item.sheetName}, dòng {item.rowNumber}, cột {item.columnName}:{" "}
+                    {item.message}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <div className="mt-4 flex flex-wrap gap-2.5">
+              <Button
                 disabled={importBusy}
                 onClick={() => void previewImport()}
                 type="button"
+                variant="secondary"
               >
-                Dry-run / Preview
-              </button>
-              <button
-                className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
+                Kiểm tra thử
+              </Button>
+              <Button
                 disabled={
                   importBusy || currentImport.status !== "VALIDATED" || currentImport.errorRows > 0
                 }
                 onClick={() => void commitImport()}
                 type="button"
               >
-                Commit
-              </button>
+                Ghi vào hệ thống
+              </Button>
               {currentImport.errorRows > 0 ? (
                 <a
-                  className="rounded-lg border border-rose-300 bg-white px-4 py-2 text-sm font-semibold text-rose-700"
+                  className={buttonClassName({ variant: "secondary" })}
                   href={`/api/imports/${currentImport.id}/errors`}
                 >
-                  Tải file lỗi ({currentImport.errorRows})
+                  Tải danh sách {currentImport.errorRows} dòng lỗi
                 </a>
               ) : null}
             </div>
-            {currentImport.status === "VALIDATED" ? (
-              <p className="mt-3 text-sm text-slate-700">
-                Hợp lệ: {currentImport.validRows} · Dòng lỗi: {currentImport.errorRows}
-              </p>
-            ) : null}
-            {currentImport.errors.length > 0 ? (
-              <div className="mt-3 max-h-48 overflow-auto rounded-lg bg-white p-3 text-xs">
-                {currentImport.errors.slice(0, 20).map((item) => (
-                  <div className="border-b border-slate-100 py-1" key={item.id}>
-                    {item.sheetName}!{item.rowNumber} · {item.columnName}: {item.message}
-                  </div>
-                ))}
-              </div>
-            ) : null}
           </div>
         ) : null}
 
-        <div className="mt-5 overflow-x-auto">
-          <table className="min-w-full text-left text-sm">
-            <thead className="text-xs uppercase text-slate-500">
+        <div className="mt-5 max-w-full overflow-x-auto">
+          <table className={`${tableClass} min-w-[44rem]`}>
+            <caption className="sr-only">Các lượt nhập gần đây</caption>
+            <thead>
               <tr>
-                <th className="px-2 py-2">File</th>
-                <th className="px-2 py-2">Template</th>
-                <th className="px-2 py-2">Trạng thái</th>
-                <th className="px-2 py-2">Dòng</th>
-                <th className="px-2 py-2">Tạo lúc</th>
+                <th scope="col">File đã nhập gần đây</th>
+                <th scope="col">Loại dữ liệu</th>
+                <th scope="col">Trạng thái</th>
+                <th className="text-right" scope="col">
+                  Dòng đã ghi
+                </th>
+                <th scope="col">Lúc tải lên</th>
               </tr>
             </thead>
             <tbody>
               {imports.map((job) => (
-                <tr
-                  className="cursor-pointer border-t border-slate-100 hover:bg-slate-50"
-                  key={job.id}
-                  onClick={() => selectImport(job)}
-                >
-                  <td className="px-2 py-2">{job.originalFileName}</td>
-                  <td className="px-2 py-2">{job.template}</td>
-                  <td className="px-2 py-2">
+                <tr key={job.id}>
+                  <td>
+                    <button
+                      className="break-words text-left font-semibold text-brand-700 hover:underline"
+                      onClick={() => selectImport(job)}
+                      type="button"
+                    >
+                      {job.originalFileName}
+                    </button>
+                  </td>
+                  <td>
+                    {importLabels.get(job.template) ??
+                      (job.template === "ATTENDANCE_MACHINE" ? "Máy chấm công" : job.template)}
+                  </td>
+                  <td>
                     <StatusBadge value={job.status} />
                   </td>
-                  <td className="px-2 py-2">
+                  <td className="text-right">
                     {job.committedRows}/{job.totalRows}
                   </td>
-                  <td className="px-2 py-2">{dateTime(job.createdAt)}</td>
+                  <td>{dateTime(job.createdAt)}</td>
                 </tr>
               ))}
+              {imports.length === 0 ? (
+                <tr>
+                  <td className="text-slate-500" colSpan={5}>
+                    {loaded ? "Chưa nhập file nào." : "Đang tải…"}
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
-      <div className="rounded-2xl border border-slate-200 bg-white p-6">
-        <h3 className="text-lg font-semibold">2. Export Center</h3>
-        <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-5">
-          <select
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            value={exportTemplate}
-            onChange={(event) =>
-              setExportTemplate(event.target.value as DataExportJobDto["template"])
-            }
-          >
-            {Object.entries(exportLabels)
-              .filter(([key]) =>
-                isGeneralManager ? true : ["EMPLOYEE_ERROR_REPORT", "BRANCH_MONTHLY"].includes(key),
-              )
-              .map(([key, label]) => (
-                <option key={key} value={key}>
-                  {label}
-                </option>
-              ))}
-          </select>
-          <select
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            value={exportFormat}
-            onChange={(event) => setExportFormat(event.target.value as "XLSX" | "CSV")}
-          >
-            <option value="XLSX">XLSX</option>
-            <option value="CSV">CSV</option>
-          </select>
-          {exportTemplate !== "AUDIT" ? (
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              type="month"
-              value={month}
-              onChange={(event) => setMonth(event.target.value)}
-            />
-          ) : null}
-          {["BRANCH_MONTHLY", "EMPLOYEE_ERROR_REPORT"].includes(exportTemplate) ? (
+      <section aria-labelledby="export-title" className="mt-10">
+        <h2 className={sectionHeading} id="export-title">
+          Xuất dữ liệu ra file
+        </h2>
+        <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
+          <FilterField className="basis-52 md:max-w-64" label="Nội dung">
             <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={branchId}
-              onChange={(event) => setBranchId(event.target.value)}
+              value={exportTemplate}
+              onChange={(event) =>
+                setExportTemplate(event.target.value as DataExportJobDto["template"])
+              }
             >
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.code} — {branch.name}
-                </option>
-              ))}
+              {Object.entries(exportLabels)
+                .filter(([key]) =>
+                  isGeneralManager
+                    ? true
+                    : ["EMPLOYEE_ERROR_REPORT", "BRANCH_MONTHLY"].includes(key),
+                )
+                .map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
             </select>
+          </FilterField>
+          {exportTemplate !== "AUDIT" ? (
+            <FilterField className="basis-40 md:max-w-48" label="Tháng">
+              <input
+                type="month"
+                value={month}
+                onChange={(event) => setMonth(event.target.value)}
+              />
+            </FilterField>
+          ) : null}
+          {needsExportBranch ? (
+            <FilterField className="basis-52 md:max-w-72" label="Cơ sở cần xuất">
+              <select
+                value={exportBranchId}
+                onChange={(event) => setExportBranchId(event.target.value)}
+              >
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.code} — {branch.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
           ) : null}
           {exportTemplate === "PAYSLIP" ? (
             <>
-              <select
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={payrollPeriodId}
-                onChange={(event) => {
-                  const nextId = event.target.value;
-                  const next = payrollPeriods.find((period) => period.id === nextId);
-                  setPayrollPeriodId(nextId);
-                  setStaffId(next?.entries[0]?.staff.id ?? "");
-                }}
-              >
-                <option value="">Chọn kỳ lương</option>
-                {payrollPeriods.map((period) => (
-                  <option key={period.id} value={period.id}>
-                    {period.branch.code} · {period.month} · R{period.revision} · {period.status}
-                  </option>
-                ))}
-              </select>
-              <select
-                className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                value={staffId}
-                onChange={(event) => setStaffId(event.target.value)}
-              >
-                <option value="">Chọn nhân viên</option>
-                {selectedPayrollPeriod?.entries.map((entry) => (
-                  <option key={entry.staff.id} value={entry.staff.id}>
-                    {entry.staff.staffCode} — {entry.staff.fullName}
-                  </option>
-                ))}
-              </select>
+              <FilterField className="basis-52 md:max-w-72" label="Bảng lương">
+                <select
+                  value={payrollPeriodId}
+                  onChange={(event) => {
+                    const nextId = event.target.value;
+                    const next = payrollPeriods.find((period) => period.id === nextId);
+                    setPayrollPeriodId(nextId);
+                    setStaffId(next?.entries[0]?.staff.id ?? "");
+                  }}
+                >
+                  <option value="">Chọn bảng lương</option>
+                  {payrollPeriods.map((period) => (
+                    <option key={period.id} value={period.id}>
+                      {period.branch.code}, {displayMonth(period.month)}, bản {period.revision} (
+                      {payrollStatusLabel(period.status).toLowerCase()})
+                    </option>
+                  ))}
+                </select>
+              </FilterField>
+              <FilterField className="basis-52 md:max-w-72" label="Nhân viên">
+                <select value={staffId} onChange={(event) => setStaffId(event.target.value)}>
+                  <option value="">Chọn nhân viên</option>
+                  {selectedPayrollPeriod?.entries.map((entry) => (
+                    <option key={entry.staff.id} value={entry.staff.id}>
+                      {entry.staff.staffCode} — {entry.staff.fullName}
+                    </option>
+                  ))}
+                </select>
+              </FilterField>
             </>
           ) : null}
-          <button
-            className="rounded-lg bg-indigo-700 px-4 py-2 text-sm font-semibold text-white disabled:opacity-50"
-            disabled={exportBusy}
+          <FilterField className="basis-28 md:max-w-32" label="Loại file">
+            <select
+              value={exportFormat}
+              onChange={(event) => setExportFormat(event.target.value as "XLSX" | "CSV")}
+            >
+              <option value="XLSX">Excel</option>
+              <option value="CSV">CSV</option>
+            </select>
+          </FilterField>
+          <Button
+            className="min-h-11"
+            disabled={exportBusy || !exportReady}
             onClick={() => void createExport()}
             type="button"
+            variant="secondary"
           >
-            Tạo export
-          </button>
+            {exportBusy ? "Đang gửi…" : "Tạo file"}
+          </Button>
         </div>
-        {exportError ? <p className="mt-3 text-sm text-rose-700">{exportError}</p> : null}
-        <div className="mt-4 overflow-x-auto">
-          <table className="min-w-full text-left text-sm">
-            <thead className="text-xs uppercase text-slate-500">
+        {exportTemplate === "AUDIT" ? (
+          <p className="mt-2 text-sm text-slate-600">
+            File lấy theo bộ lọc đang chọn ở phần Nhật ký thay đổi bên dưới.
+          </p>
+        ) : null}
+        {exportError ? <ErrorNote>{exportError}</ErrorNote> : null}
+        <div className="mt-5 max-w-full overflow-x-auto">
+          <table className={`${tableClass} min-w-[44rem]`}>
+            <caption className="sr-only">Các file đã tạo gần đây</caption>
+            <thead>
               <tr>
-                <th className="px-2 py-2">Template</th>
-                <th className="px-2 py-2">Định dạng</th>
-                <th className="px-2 py-2">Trạng thái</th>
-                <th className="px-2 py-2">Tiến độ</th>
-                <th className="px-2 py-2">Hết hạn</th>
-                <th className="px-2 py-2">File</th>
+                <th scope="col">File đã tạo gần đây</th>
+                <th scope="col">Loại file</th>
+                <th scope="col">Trạng thái</th>
+                <th scope="col">Tải được đến</th>
+                <th scope="col">Tải xuống</th>
               </tr>
             </thead>
             <tbody>
               {exports.map((job) => (
-                <tr className="border-t border-slate-100" key={job.id}>
-                  <td className="px-2 py-2">{exportLabels[job.template]}</td>
-                  <td className="px-2 py-2">{job.format}</td>
-                  <td className="px-2 py-2">
-                    <StatusBadge value={job.status} />
+                <tr key={job.id}>
+                  <td>{exportLabels[job.template]}</td>
+                  <td>{job.format === "XLSX" ? "Excel" : "CSV"}</td>
+                  <td>
+                    <span className="flex items-center gap-2">
+                      <StatusBadge value={job.status} />
+                      {job.status === "RUNNING" ? `${job.progress}%` : null}
+                    </span>
                   </td>
-                  <td className="px-2 py-2">{job.progress}%</td>
-                  <td className="px-2 py-2">{dateTime(job.expiresAt)}</td>
-                  <td className="px-2 py-2">
+                  <td>{dateTime(job.expiresAt)}</td>
+                  <td>
                     {job.status === "SUCCEEDED" ? (
                       <button
-                        className="font-semibold text-sky-700"
+                        className="font-semibold text-brand-700 hover:underline"
                         onClick={() => void downloadExport(job.id)}
                         type="button"
                       >
@@ -643,121 +758,165 @@ export function DataGovernanceWorkspace({
                     ) : job.errorMessage ? (
                       <span className="text-rose-700">{job.errorMessage}</span>
                     ) : (
-                      "—"
+                      "–"
                     )}
                   </td>
                 </tr>
               ))}
+              {exports.length === 0 ? (
+                <tr>
+                  <td className="text-slate-500" colSpan={5}>
+                    {loaded ? "Chưa tạo file nào." : "Đang tải…"}
+                  </td>
+                </tr>
+              ) : null}
             </tbody>
           </table>
         </div>
-      </div>
+      </section>
 
       {isGeneralManager ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-6">
-          <h3 className="text-lg font-semibold">3. Audit Explorer</h3>
-          <div className="mt-4 grid gap-3 md:grid-cols-2 lg:grid-cols-4">
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="Actor user ID"
-              value={auditActor}
-              onChange={(event) => setAuditActor(event.target.value)}
-            />
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="Action"
-              value={auditAction}
-              onChange={(event) => setAuditAction(event.target.value)}
-            />
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="Entity type"
-              value={auditEntity}
-              onChange={(event) => setAuditEntity(event.target.value)}
-            />
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              placeholder="Entity ID"
-              value={auditEntityId}
-              onChange={(event) => setAuditEntityId(event.target.value)}
-            />
-            <select
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              value={auditBranchId}
-              onChange={(event) => setAuditBranchId(event.target.value)}
-            >
-              <option value="">Mọi cơ sở</option>
-              {branches.map((branch) => (
-                <option key={branch.id} value={branch.id}>
-                  {branch.code} — {branch.name}
-                </option>
-              ))}
-            </select>
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              type="date"
-              value={auditFrom}
-              onChange={(event) => setAuditFrom(event.target.value)}
-            />
-            <input
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              type="date"
-              value={auditTo}
-              onChange={(event) => setAuditTo(event.target.value)}
-            />
-            <button
-              className="rounded-lg bg-slate-800 px-4 py-2 text-sm font-semibold text-white"
-              onClick={() => void loadAudits()}
-              type="button"
-            >
-              Lọc audit
-            </button>
+        <section aria-labelledby="audit-title" className="mt-10">
+          <h2 className={sectionHeading} id="audit-title">
+            Nhật ký thay đổi
+          </h2>
+          <div className="mt-4 flex flex-wrap items-end gap-x-4 gap-y-3">
+            <FilterField className="basis-52 md:max-w-64" label="Người thực hiện">
+              <select value={auditActor} onChange={(event) => setAuditActor(event.target.value)}>
+                <option value="">Tất cả</option>
+                {auditUsers.map((user) => (
+                  <option key={user.id} value={user.id}>
+                    {user.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-52 md:max-w-64" label="Việc đã làm">
+              <select value={auditAction} onChange={(event) => setAuditAction(event.target.value)}>
+                <option value="">Tất cả</option>
+                {sortedActions.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-52 md:max-w-60" label="Loại dữ liệu bị thay đổi">
+              <select value={auditEntity} onChange={(event) => setAuditEntity(event.target.value)}>
+                <option value="">Tất cả</option>
+                {sortedEntities.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-52 md:max-w-60" label="Cơ sở liên quan">
+              <select
+                value={auditBranchId}
+                onChange={(event) => setAuditBranchId(event.target.value)}
+              >
+                <option value="">Tất cả</option>
+                {branches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.code} — {branch.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-36 md:max-w-44" label="Từ ngày">
+              <input
+                type="date"
+                value={auditFrom}
+                onChange={(event) => setAuditFrom(event.target.value)}
+              />
+            </FilterField>
+            <FilterField className="basis-36 md:max-w-44" label="Đến hết ngày">
+              <input
+                type="date"
+                value={auditTo}
+                onChange={(event) => setAuditTo(event.target.value)}
+              />
+            </FilterField>
+            {auditEntityId ? (
+              <Button
+                className="min-h-11"
+                onClick={() => setAuditEntityId("")}
+                type="button"
+                variant="secondary"
+              >
+                Bỏ lọc theo một bản ghi
+              </Button>
+            ) : null}
           </div>
-          {auditError ? <p className="mt-3 text-sm text-rose-700">{auditError}</p> : null}
-          <div className="mt-4 space-y-3">
-            {audits.length === 0 ? (
-              <p className="text-sm text-slate-500">Không có audit phù hợp.</p>
+          {auditError ? <ErrorNote>{auditError}</ErrorNote> : null}
+          <div className="mt-4 border-t border-slate-200">
+            {audits === null ? (
+              auditError ? null : (
+                <p className="py-3 text-sm text-slate-500">Đang tải nhật ký…</p>
+              )
+            ) : audits.length === 0 ? (
+              <p className="py-3 text-sm text-slate-500">Không có thay đổi nào khớp bộ lọc.</p>
             ) : (
               audits.map((log) => (
                 <details
-                  className="min-w-0 rounded-xl border border-slate-200 p-4 [overflow-wrap:anywhere]"
+                  className="min-w-0 border-b border-slate-200 py-3 [overflow-wrap:anywhere]"
                   key={log.id}
                 >
-                  <summary className="cursor-pointer break-words">
-                    <span className="break-words font-semibold">{log.action}</span>
-                    <span className="ml-2 break-words text-sm text-slate-500">
-                      {log.entityType} · {log.actor?.name ?? "SYSTEM"} · {dateTime(log.occurredAt)}
+                  <summary className="cursor-pointer break-words text-[0.9375rem]">
+                    <span className="font-semibold">
+                      {auditActionLabels[log.action] ?? log.action}
+                    </span>
+                    <span className="ml-2 text-sm text-slate-600">
+                      {log.actor?.name ?? "Hệ thống"}, {dateTime(log.occurredAt)}
                     </span>
                   </summary>
-                  <p className="mt-3 whitespace-pre-wrap break-words text-sm">
-                    {log.reason}
+                  <p className="mt-2 whitespace-pre-wrap break-words text-sm">
+                    Lý do: {log.reason}
                   </p>
-                  <div className="mt-3 overflow-x-auto">
-                    <table className="min-w-full text-left text-xs">
-                      <thead>
-                        <tr className="text-slate-500">
-                          <th className="py-1 pr-3">Trường</th>
-                          <th className="py-1 pr-3">Trước</th>
-                          <th className="py-1">Sau</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {log.changes.map((change) => (
-                          <tr className="border-t border-slate-100" key={change.path}>
-                            <td className="py-1 pr-3 font-mono">{change.path}</td>
-                            <td className="py-1 pr-3 font-mono">{JSON.stringify(change.before)}</td>
-                            <td className="py-1 font-mono">{JSON.stringify(change.after)}</td>
+                  {log.changes.length > 0 ? (
+                    <div className="mt-2 max-w-full overflow-x-auto">
+                      <table className={`${tableClass} min-w-[36rem]`}>
+                        <thead>
+                          <tr>
+                            <th scope="col">Trường</th>
+                            <th scope="col">Trước</th>
+                            <th scope="col">Sau</th>
                           </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                        </thead>
+                        <tbody>
+                          {log.changes.map((change) => (
+                            <tr key={change.path}>
+                              <td>{change.path}</td>
+                              <td>{auditValue(change.before)}</td>
+                              <td>{auditValue(change.after)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  ) : null}
+                  <p className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                    <span>
+                      {auditEntityLabels[log.entityType] ?? log.entityType}, mã {log.entityId}
+                    </span>
+                    <button
+                      className="font-semibold text-brand-700 hover:underline"
+                      onClick={() => {
+                        setAuditEntity(log.entityType);
+                        setAuditEntityId(log.entityId);
+                      }}
+                      type="button"
+                    >
+                      Xem mọi thay đổi của bản ghi này
+                    </button>
+                  </p>
                 </details>
               ))
             )}
           </div>
-        </div>
+        </section>
       ) : null}
-    </section>
+    </div>
   );
 }

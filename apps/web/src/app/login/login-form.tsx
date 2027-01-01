@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { authClient } from "@/lib/auth-client";
+import type { ConnectLoginScope } from "@/server/connect-login";
 
-export function LoginForm() {
+export function LoginForm({ connect }: { connect: ConnectLoginScope | undefined }) {
   const router = useRouter();
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
@@ -24,10 +25,23 @@ export function LoginForm() {
 
     setPending(false);
     if (result.error) {
-      setError("Thông tin đăng nhập không đúng hoặc tài khoản đã bị vô hiệu hóa.");
+      setError(
+        result.error.status === 429
+          ? "Bạn đã thử đăng nhập quá nhiều lần. Vui lòng chờ khoảng 10 phút rồi thử lại."
+          : "Thông tin đăng nhập không đúng hoặc tài khoản đã bị vô hiệu hóa.",
+      );
       return;
     }
 
+    const connectQuery = connect ? `?connect=${connect}` : "";
+    if (result.data && "twoFactorRedirect" in result.data && result.data.twoFactorRedirect) {
+      router.replace(`/two-factor${connectQuery}`);
+      return;
+    }
+    if (connect) {
+      window.location.replace(`/login${connectQuery}`);
+      return;
+    }
     router.replace("/dashboard");
     router.refresh();
   }

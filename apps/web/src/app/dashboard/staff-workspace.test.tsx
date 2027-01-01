@@ -80,7 +80,7 @@ describe("StaffWorkspace employee list", () => {
     expect(html).toContain("Ngày chính thức");
     expect(html).toContain("01/06/2026");
     expect(html).toContain("15/07/2026");
-    expect(html.match(/<th(?:\s|>)/g)).toHaveLength(12);
-    expect(html.match(/<td(?:\s|>)/g)).toHaveLength(24);
+    expect(html.match(/<th(?:\s|>)/g)).toHaveLength(11);
+    expect(html.match(/<td(?:\s|>)/g)).toHaveLength(16);
   });
 });

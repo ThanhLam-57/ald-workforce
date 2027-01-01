@@ -46,6 +46,10 @@ S3_AUTO_CREATE_BUCKET=false
 EXPORT_RETENTION_DAYS
 ```
 
+`BETTER_AUTH_SECRET` phải là giá trị ngẫu nhiên khai báo tường minh trước khi deploy. Nếu thiếu,
+mọi trang và API cần đăng nhập đều lỗi, trong khi health check vẫn có thể báo đạt. Đổi secret sẽ đăng xuất mọi phiên và làm mất
+hiệu lực cấu hình 2FA đã mã hóa bằng secret cũ.
+
 Map Railway Bucket reference variables explicitly:
 
 ```text
@@ -62,8 +66,8 @@ Use the values shown on the bucket's **Credentials** tab as the source of truth.
 buckets use virtual-hosted-style S3 addressing, so keep `S3_FORCE_PATH_STYLE=false`; do not copy
 the local MinIO value from `.env.example`.
 
-Không cần cấu hình CORS cho browser trên Railway Bucket đối với ảnh CCCD, QR ngân hàng
-hoặc evidence: các luồng này PUT vào `/api/.../upload` cùng origin. Nếu upload trả 503,
+Không cần cấu hình CORS cho browser trên Railway Bucket đối với ảnh CCCD, QR ngân hàng,
+evidence hoặc file import: các luồng này PUT vào `/api/.../upload` cùng origin. Nếu upload trả 503,
 kiểm tra đủ năm biến endpoint/bucket/region/access key/secret key trên chính service `web`;
 không map các biến Bucket vào PostgreSQL.
 

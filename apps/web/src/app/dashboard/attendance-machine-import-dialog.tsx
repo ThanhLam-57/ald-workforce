@@ -54,8 +54,8 @@ const statusLabels: Readonly<Record<AttendanceMachineImportRowStatus, string>> =
 };
 
 const statusClasses: Readonly<Record<AttendanceMachineImportRowStatus, string>> = {
-  CREATE: "bg-emerald-100 text-emerald-800",
-  UPDATE: "bg-sky-100 text-sky-800",
+  CREATE: "bg-brand-100 text-brand-800",
+  UPDATE: "bg-brand-100 text-brand-800",
   UNCHANGED: "bg-slate-100 text-slate-700",
   SKIP_CODE_MISMATCH: "bg-amber-100 text-amber-800",
   SKIP_OUTSIDE_MONTH: "bg-amber-100 text-amber-800",
@@ -70,7 +70,7 @@ const jobStatusLabels: Readonly<Record<AttendanceMachineImportJobDto["status"], 
   VALIDATING: "Đang kiểm tra",
   VALIDATED: "Đã xem trước",
   COMMITTING: "Đang ghi dữ liệu",
-  SUCCEEDED: "Đã import",
+  SUCCEEDED: "Đã ghi",
   FAILED: "Thất bại",
   EXPIRED: "Đã hết hạn",
   SUPERSEDED: "Đã được thay thế",
@@ -293,9 +293,9 @@ function AttendanceMachineImportDialogContent({
             attendanceMachineCode ?? ""
           } trong tháng ${formatMonth(month)}.`
         : result.canCommit
-          ? "Đã đối chiếu xong. Hãy kiểm tra các dòng trước khi xác nhận import."
+          ? "Đã đối chiếu xong. Hãy kiểm tra các dòng trước khi ghi vào chấm công."
           : result.summary.errorRows > 0
-            ? "File còn dòng lỗi. Hãy sửa file rồi tải lại trước khi import."
+            ? "File còn dòng lỗi. Hãy sửa file rồi tải lại trước khi nhập file."
             : "Không có giờ chấm công mới cần ghi.",
     );
   }
@@ -390,18 +390,18 @@ function AttendanceMachineImportDialogContent({
 
       if (currentJob.status === "SUCCEEDED") {
         setNotice(
-          `File này đã được import trước đó (${currentJob.committedRows.toLocaleString(
+          `File này đã được nhập trước đó (${currentJob.committedRows.toLocaleString(
             "vi-VN",
           )} dòng). Dữ liệu sẽ không được ghi lặp.`,
         );
         return;
       }
       if (currentJob.status === "VALIDATING" || currentJob.status === "COMMITTING") {
-        setNotice("Lượt import đang được hệ thống xử lý. Vui lòng thử lại sau.");
+        setNotice("Lượt nhập đang được hệ thống xử lý. Vui lòng thử lại sau.");
         return;
       }
       if (currentJob.status === "EXPIRED" || currentJob.status === "SUPERSEDED") {
-        throw new Error("Lượt import đã hết hạn hoặc đã được thay thế. Hãy tạo lượt import mới.");
+        throw new Error("Lượt nhập đã hết hạn hoặc đã được thay thế. Hãy tạo lượt nhập mới.");
       }
       if (!["UPLOADED", "VALIDATED"].includes(currentJob.status)) {
         throw new Error(
@@ -430,7 +430,7 @@ function AttendanceMachineImportDialogContent({
 
   async function commitImport() {
     if (!job || !preview?.canCommit || selectedRowKeys.size === 0) {
-      setError("Bản xem trước chưa thể import.");
+      setError("Bản xem trước chưa thể ghi.");
       return;
     }
     setBusyStep("commit");
@@ -449,7 +449,7 @@ function AttendanceMachineImportDialogContent({
         },
       );
       if (committed.status !== "SUCCEEDED") {
-        throw new Error(committed.errorMessage ?? "Import chưa hoàn tất.");
+        throw new Error(committed.errorMessage ?? "Chưa ghi xong dữ liệu.");
       }
       await onImported();
       reset();
@@ -462,7 +462,7 @@ function AttendanceMachineImportDialogContent({
           ? "Dữ liệu chấm công đã thay đổi sau khi xem trước. Hãy tạo lại bản xem trước."
           : cause instanceof Error
             ? cause.message
-            : "Không thể import giờ chấm công.",
+            : "Không thể nhập giờ chấm công.",
       );
     } finally {
       setBusyStep(null);
@@ -504,7 +504,7 @@ function AttendanceMachineImportDialogContent({
         <header className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-white px-4 py-3 sm:px-5">
           <div className="min-w-0">
             <h2 className="break-words text-xl font-semibold" id={titleId}>
-              Import dữ liệu máy chấm công
+              Nhập dữ liệu máy chấm công
             </h2>
             <p
               className="mt-1 break-words text-sm text-slate-600 [overflow-wrap:anywhere]"
@@ -514,7 +514,7 @@ function AttendanceMachineImportDialogContent({
             </p>
           </div>
           <button
-            aria-label="Đóng hộp thoại import"
+            aria-label="Đóng hộp thoại nhập dữ liệu"
             className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
             disabled={Boolean(busyStep)}
             onClick={closeDialog}
@@ -530,25 +530,21 @@ function AttendanceMachineImportDialogContent({
             className="grid gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm sm:grid-cols-2 lg:grid-cols-4"
           >
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Cơ sở</p>
+              <p className="text-xs font-medium text-slate-500">Cơ sở</p>
               <p className="break-words font-semibold [overflow-wrap:anywhere]">{branchName}</p>
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Nhân viên
-              </p>
+              <p className="text-xs font-medium text-slate-500">Nhân viên</p>
               <p className="break-words font-semibold [overflow-wrap:anywhere]">{staffName}</p>
             </div>
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">
-                Mã máy chấm công
-              </p>
+              <p className="text-xs font-medium text-slate-500">Mã máy chấm công</p>
               <p className="font-mono font-semibold">
                 {attendanceMachineCode?.trim() || "Chưa có"}
               </p>
             </div>
             <div>
-              <p className="text-xs font-medium uppercase tracking-wide text-slate-500">Tháng</p>
+              <p className="text-xs font-medium text-slate-500">Tháng</p>
               <p className="font-semibold">{formatMonth(month)}</p>
             </div>
           </section>
@@ -575,7 +571,7 @@ function AttendanceMachineImportDialogContent({
               />
               {file ? (
                 <span className="break-all text-xs font-normal text-slate-500">
-                  {file.name} ·{" "}
+                  {file.name},{" "}
                   {(file.size / 1_024).toLocaleString("vi-VN", {
                     maximumFractionDigits: 0,
                   })}{" "}
@@ -587,7 +583,7 @@ function AttendanceMachineImportDialogContent({
 
           <div className="mt-4 flex flex-wrap items-center gap-3">
             <button
-              className="rounded-lg bg-sky-700 px-4 py-2 text-sm font-semibold text-white hover:bg-sky-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={Boolean(busyStep) || !attendanceMachineCode}
               onClick={() => {
                 if (previewStale) startNewAttempt();
@@ -636,9 +632,7 @@ function AttendanceMachineImportDialogContent({
               </button>
             ) : null}
             {job ? (
-              <span className="break-all text-xs text-slate-500">
-                Mã lượt import: {job.id} · {job.status}
-              </span>
+              <span className="break-all text-xs text-slate-500">Mã lượt nhập: {job.id}</span>
             ) : null}
           </div>
 
@@ -655,7 +649,7 @@ function AttendanceMachineImportDialogContent({
               </p>
             ) : null}
             {notice ? (
-              <p className="rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-sm text-sky-800">
+              <p className="rounded-lg border border-brand-200 bg-brand-50 px-3 py-2 text-sm text-brand-800">
                 {notice}
               </p>
             ) : null}
@@ -744,13 +738,13 @@ function AttendanceMachineImportDialogContent({
                             <span className="block">
                               Tổng: {item.totalRows.toLocaleString("vi-VN")}
                             </span>
-                            <span className="block text-emerald-700">
+                            <span className="block text-brand-700">
                               Hợp lệ: {item.validRows.toLocaleString("vi-VN")}
                             </span>
                             <span className="block text-rose-700">
                               Lỗi: {item.errorRows.toLocaleString("vi-VN")}
                             </span>
-                            <span className="block text-sky-700">
+                            <span className="block text-brand-700">
                               Đã ghi: {item.committedRows.toLocaleString("vi-VN")}
                             </span>
                           </td>
@@ -802,7 +796,7 @@ function AttendanceMachineImportDialogContent({
               </div>
               <p className="mt-3 text-sm font-medium text-slate-700">
                 Đã chọn {selectedRowKeys.size.toLocaleString("vi-VN")}/
-                {selectableRows.length.toLocaleString("vi-VN")} ngày có thể import. Dòng lỗi hoặc bỏ
+                {selectableRows.length.toLocaleString("vi-VN")} ngày có thể ghi. Dòng lỗi hoặc bỏ
                 qua sẽ không được ghi.
               </p>
 
@@ -812,9 +806,9 @@ function AttendanceMachineImportDialogContent({
                     <tr>
                       <th className="w-16 px-3 py-2 text-center">
                         <input
-                          aria-label="Chọn tất cả dòng có thể import"
+                          aria-label="Chọn tất cả dòng có thể ghi"
                           checked={allSelectableRowsChecked}
-                          className="h-4 w-4 accent-sky-700"
+                          className="h-4 w-4 accent-brand-700"
                           disabled={selectableRows.length === 0 || Boolean(busyStep)}
                           onChange={(event) => toggleAllRows(event.target.checked)}
                           type="checkbox"
@@ -823,10 +817,10 @@ function AttendanceMachineImportDialogContent({
                       <th className="w-24 px-3 py-2">Dòng</th>
                       <th className="w-28 px-3 py-2">Ngày</th>
                       <th className="w-36 px-3 py-2">Mã trong file</th>
-                      <th className="w-32 px-3 py-2">Check-in hiện tại</th>
-                      <th className="w-32 px-3 py-2">Check-in trong file</th>
-                      <th className="w-32 px-3 py-2">Check-out hiện tại</th>
-                      <th className="w-32 px-3 py-2">Check-out trong file</th>
+                      <th className="w-32 px-3 py-2">Giờ vào hiện tại</th>
+                      <th className="w-32 px-3 py-2">Giờ vào trong file</th>
+                      <th className="w-32 px-3 py-2">Giờ ra hiện tại</th>
+                      <th className="w-32 px-3 py-2">Giờ ra trong file</th>
                       <th className="w-40 px-3 py-2">Kết quả</th>
                       <th className="w-64 px-3 py-2">Ghi chú</th>
                     </tr>
@@ -844,14 +838,14 @@ function AttendanceMachineImportDialogContent({
                       >
                         <td className="px-3 py-2 text-center">
                           <input
-                            aria-label={`Chọn import ngày ${
+                            aria-label={`Chọn ghi ngày ${
                               formatDate(row.businessDate) || `dòng ${row.rowNumber}`
                             }`}
                             checked={
                               isAttendanceMachineImportRowSelectable(row.status) &&
                               selectedRowKeys.has(row.rowKey)
                             }
-                            className="h-4 w-4 accent-sky-700"
+                            className="h-4 w-4 accent-brand-700"
                             disabled={
                               !isAttendanceMachineImportRowSelectable(row.status) ||
                               Boolean(busyStep)
@@ -859,8 +853,8 @@ function AttendanceMachineImportDialogContent({
                             onChange={(event) => toggleRow(row.rowKey, event.target.checked)}
                             title={
                               isAttendanceMachineImportRowSelectable(row.status)
-                                ? "Chọn hoặc bỏ dòng này khỏi lần import"
-                                : "Dòng này không đủ điều kiện import"
+                                ? "Chọn hoặc bỏ dòng này khỏi lần ghi này"
+                                : "Dòng này không đủ điều kiện để ghi"
                             }
                             type="checkbox"
                           />
@@ -896,8 +890,8 @@ function AttendanceMachineImportDialogContent({
 
         <footer className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-slate-200 bg-white px-4 py-3 sm:px-5">
           <p className="min-w-0 flex-1 text-xs text-slate-500">
-            Import chỉ cập nhật Check-in/Check-out; không ghi đè công, Live, xu, tăng ca, ghi chú
-            hoặc lỗi thủ công.
+            Chỉ cập nhật giờ vào và giờ ra; không ghi đè công, Live, xu, tăng ca, ghi chú hoặc lỗi
+            thủ công.
           </p>
           <div className="flex shrink-0 flex-wrap justify-end gap-2">
             <button
@@ -909,12 +903,12 @@ function AttendanceMachineImportDialogContent({
               Hủy
             </button>
             <button
-              className="rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-brand-700 px-4 py-2 text-sm font-semibold text-white hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-50"
               disabled={Boolean(busyStep) || !preview?.canCommit || selectedRowKeys.size === 0}
               onClick={() => void commitImport()}
               type="button"
             >
-              {busyStep === "commit" ? busyLabel(busyStep) : "Xác nhận import"}
+              {busyStep === "commit" ? busyLabel(busyStep) : "Ghi vào chấm công"}
             </button>
           </div>
         </footer>

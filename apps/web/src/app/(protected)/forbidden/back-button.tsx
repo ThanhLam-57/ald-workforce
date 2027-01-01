@@ -1,5 +1,6 @@
 "use client";
 
+import { buttonClassName } from "@ald/ui";
 import { useRouter } from "next/navigation";
 
 export function BackButton() {
@@ -7,7 +8,7 @@ export function BackButton() {
 
   return (
     <button
-      className="rounded-xl border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100"
+      className={buttonClassName({ variant: "secondary" })}
       onClick={() => router.back()}
       type="button"
     >

@@ -14,18 +14,25 @@ import {
   uploadStaffPrivateDocument,
   type StaffPrivateDocumentKind,
 } from "./private-document-upload";
+import { focusFirstInvalidField, staffOnboardingFieldErrors } from "./staff-onboarding-validation";
 import { apiErrorMessage, staffProfileFieldErrorsFrom } from "./staff-profile-field-errors";
 import {
   StaffProfileFields,
   type StaffProfileEditorValues,
+  requiredMarkClass,
   type StaffProfileFieldErrors,
 } from "./staff-profile-fields";
+import { displayBusinessDate, employmentCategoryLabels, toTime } from "./staff-display";
+import { StaffListTable, StaffStatusBadge } from "./staff-list-table";
+import { StaffProfileSummary } from "./staff-profile-summary";
+import { FilterField } from "./page-ui";
 import { createStaffProfileUpdatePayload } from "./staff-profile-update";
 import {
   canSubmitStaffOnboarding,
   isLatestStaffCodePreviewRequest,
 } from "./staff-code-preview-state";
 import type { StaffWorkspaceCapabilities } from "./staff-workspace-capabilities";
+import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
 import { Button } from "@ald/ui";
 import { useEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from "react";
 
@@ -62,12 +69,6 @@ function businessToday(): string {
   }).format(new Date());
 }
 
-function displayBusinessDate(value: string | null): string | null {
-  if (!value) return null;
-  const [year, month, day] = value.split("-");
-  return year && month && day ? `${day}/${month}/${year}` : value;
-}
-
 function toMinutes(value: string): number | null {
   const match = /^(\d{2}):([0-5]\d)$/.exec(value);
   if (!match) return null;
@@ -75,13 +76,6 @@ function toMinutes(value: string): number | null {
   const minutes = Number(match[2]);
   if (hours > 23) return null;
   return hours * 60 + minutes;
-}
-
-function toTime(value: number): string {
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(
-    2,
-    "0",
-  )}`;
 }
 
 function messageFrom(payload: ApiEnvelope<unknown>, fallback: string): string {
@@ -129,14 +123,6 @@ function formatUploadedAt(value: string | null): string {
     dateStyle: "short",
     timeStyle: "short",
   }).format(new Date(value));
-}
-
-function formatMoney(value: string): string {
-  try {
-    return `${new Intl.NumberFormat("vi-VN").format(BigInt(value))} ₫`;
-  } catch {
-    return value;
-  }
 }
 
 const emptyForm = {
@@ -196,6 +182,21 @@ function profileForm(person: BranchStaffDto) {
   };
 }
 
+const unsavedQuestion = "Hồ sơ có thay đổi chưa lưu. Bỏ các thay đổi đó?";
+
+function emptySchedule() {
+  return {
+    id: null as string | null,
+    version: null as number | null,
+    name: "Ca Live",
+    scheduledStart: "09:00",
+    scheduledEnd: "15:00",
+    requiredLive: "06:00",
+    effectiveFrom: businessToday(),
+    effectiveTo: "",
+  };
+}
+
 export function StaffWorkspace({
   capabilities,
   initialBranches,
@@ -209,6 +210,7 @@ export function StaffWorkspace({
   const [branchFilter, setBranchFilter] = useState(initialBranches[0]?.id ?? "");
   const [statusFilter, setStatusFilter] = useState("ACTIVE");
   const [showInactive, setShowInactive] = useState(false);
+  const [listLoading, setListLoading] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState("ALL");
   const [search, setSearch] = useState("");
   const [showCreate, setShowCreate] = useState(false);
@@ -216,16 +218,8 @@ export function StaffWorkspace({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
   const [editForm, setEditForm] = useState<ReturnType<typeof profileForm> | null>(null);
-  const [schedule, setSchedule] = useState({
-    id: null as string | null,
-    version: null as number | null,
-    name: "Ca Live",
-    scheduledStart: "09:00",
-    scheduledEnd: "15:00",
-    requiredLive: "06:00",
-    effectiveFrom: businessToday(),
-    effectiveTo: "",
-  });
+  const [schedule, setSchedule] = useState(emptySchedule);
+  const [scheduleBaseline, setScheduleBaseline] = useState(schedule);
   const [scheduleHistory, setScheduleHistory] = useState<readonly StaffWorkScheduleDto[]>([]);
   const [showTerminationDialog, setShowTerminationDialog] = useState(false);
   const [terminationDate, setTerminationDate] = useState("");
@@ -267,10 +261,24 @@ export function StaffWorkspace({
   const manualRestorePreviewControllerRef = useRef<AbortController | null>(null);
   const profileCloseButtonRef = useRef<HTMLButtonElement>(null);
   const pendingRef = useRef(pending);
+  const createFormRef = useRef<HTMLDivElement>(null);
+  const editFormRef = useRef<HTMLDivElement>(null);
+  const [invalidSubmitCount, setInvalidSubmitCount] = useState(0);
 
   useEffect(() => {
     pendingRef.current = pending;
   }, [pending]);
+
+  // Chạy sau khi React đã vẽ lỗi của lần lưu vừa rồi, nên ô sai đầu tiên đã có aria-invalid.
+  useEffect(() => {
+    if (invalidSubmitCount > 0)
+      focusFirstInvalidField(createFormRef.current ?? editFormRef.current);
+  }, [invalidSubmitCount]);
+
+  // Chờ React gắn ô "Trạng thái sau khôi phục" rồi mới focus; requestAnimationFrame có thể chạy sớm hơn.
+  useEffect(() => {
+    if (manualRestorePreviewStatus === "READY") manualRestoreStatusRef.current?.focus();
+  }, [manualRestorePreviewStatus]);
 
   useEffect(() => {
     if (!showRestoreDialog) return;
@@ -401,6 +409,47 @@ export function StaffWorkspace({
     });
   }, [branchFilter, categoryFilter, search, staff, statusFilter]);
   const selected = staff.find((person) => person.id === selectedId) ?? null;
+  const createDirty =
+    showCreate &&
+    (Object.keys(createFiles).length > 0 ||
+      (Object.keys(emptyForm) as (keyof typeof emptyForm)[]).some(
+        (key) => key !== "staffCode" && key !== "branchId" && form[key] !== emptyForm[key],
+      ));
+  const profileDirty =
+    editing &&
+    selected !== null &&
+    JSON.stringify(editForm) !== JSON.stringify(profileForm(selected));
+  const scheduleDirty = editing && JSON.stringify(schedule) !== JSON.stringify(scheduleBaseline);
+  const editDirty = profileDirty || scheduleDirty;
+  useUnsavedChangesGuard(createDirty || editDirty, unsavedQuestion);
+
+  const escapeRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    escapeRef.current = () => {
+      // Hộp thoại hoàn tác nghỉ việc tự xử lý phím Escape.
+      if (showRestoreDialog) return;
+      if (showStartDateDialog) closeStartDateDialog();
+      else if (showTerminationDialog) closeTerminationDialog();
+      else requestCloseDetails();
+    };
+  });
+  useEffect(() => {
+    if (!selectedId) return;
+    const opener = document.activeElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    profileCloseButtonRef.current?.focus();
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape") escapeRef.current();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.body.style.overflow = previousOverflow;
+      if (opener instanceof HTMLElement) opener.focus();
+    };
+  }, [selectedId]);
+
   const isManualRestoreMode = manualRestorePreviewStatus !== "IDLE";
   const canSubmitManualRestore = Boolean(
     manualRestorePreviewStatus === "READY" &&
@@ -433,33 +482,56 @@ export function StaffWorkspace({
     if (selectId) setSelectedId(selectId);
   }
 
-  async function toggleInactive(): Promise<void> {
-    const next = !showInactive;
-    setPending(true);
+  /** Người đã nghỉ chỉ tải khi Tổng quản lý chọn xem, để danh sách thường ngày gọn nhẹ. */
+  async function changeStatusFilter(next: string): Promise<void> {
+    const previous = statusFilter;
+    setStatusFilter(next);
+    if (
+      showInactive ||
+      !capabilities.canTerminateStaff ||
+      (next !== "TERMINATED" && next !== "ALL")
+    ) {
+      return;
+    }
+    setListLoading(true);
     setError(null);
     try {
-      const response = await fetch(`/api/staff/onboard${next ? "?includeInactive=1" : ""}`, {
-        cache: "no-store",
-      });
-      const payload = (await response.json()) as ApiEnvelope<readonly BranchStaffDto[]>;
-      if (!response.ok || !payload.data) {
-        throw new Error(
-          messageFrom(payload, "Không thể tải danh sách nhân viên đã ngừng hoạt động."),
-        );
-      }
-      setShowInactive(next);
-      setStaff(payload.data);
-      setStatusFilter(next ? "ALL" : "ACTIVE");
-      if (!next && selected?.employmentStatus === "TERMINATED") closeDetails();
+      await reloadStaff(undefined, true);
+      setShowInactive(true);
     } catch (caught) {
-      setError(
-        caught instanceof Error
-          ? caught.message
-          : "Không thể tải danh sách nhân viên đã ngừng hoạt động.",
-      );
+      setStatusFilter(previous);
+      setError(caught instanceof Error ? caught.message : "Không thể tải nhân viên đã nghỉ việc.");
     } finally {
-      setPending(false);
+      setListLoading(false);
     }
+  }
+
+  function startSchedule(next: ReturnType<typeof emptySchedule>): void {
+    setSchedule(next);
+    setScheduleBaseline(next);
+  }
+
+  function leaveCreate(): void {
+    if (pending || (createDirty && !window.confirm(unsavedQuestion))) return;
+    setShowCreate(false);
+    setCreateFiles({});
+    setCreateFieldErrors({});
+    setError(null);
+    setForm({ ...emptyForm, branchId: branchFilter });
+  }
+
+  function leaveEditing(): void {
+    if (!selected || pending || (editDirty && !window.confirm(unsavedQuestion))) return;
+    setEditing(false);
+    setError(null);
+    setEditFieldErrors({});
+    setEditForm(profileForm(selected));
+    setSchedule(scheduleBaseline);
+  }
+
+  function requestCloseDetails(): void {
+    if (pending || (editDirty && !window.confirm(unsavedQuestion))) return;
+    closeDetails();
   }
 
   async function terminateSelected(): Promise<void> {
@@ -679,7 +751,6 @@ export function StaffWorkspace({
       setManualRestoreUserSelected(false);
       setManualRestoreAcknowledged(false);
       setManualRestorePreviewStatus("READY");
-      requestAnimationFrame(() => manualRestoreStatusRef.current?.focus());
     } catch (caught) {
       if (controller.signal.aborted) return;
       setManualRestorePreviewStatus("ERROR");
@@ -845,6 +916,18 @@ export function StaffWorkspace({
     }));
   }
 
+  function changeScheduleField(
+    field: "requiredLive" | "scheduledEnd" | "scheduledStart" | "scheduleName",
+    value: string,
+  ): void {
+    setForm((current) => ({ ...current, [field]: value }));
+    setCreateFieldErrors((current) => ({
+      ...current,
+      [field]: undefined,
+      initialSchedule: undefined,
+    }));
+  }
+
   async function createStaff(): Promise<void> {
     if (
       !canSubmitStaffOnboarding({
@@ -860,9 +943,16 @@ export function StaffWorkspace({
       }));
       return;
     }
+    setMessage(null);
+    const requiredErrors = staffOnboardingFieldErrors(form, capabilities.canEditSalary);
+    if (Object.keys(requiredErrors).length > 0) {
+      setCreateFieldErrors(requiredErrors);
+      setError(`Chưa lưu: còn ${Object.keys(requiredErrors).length} ô cần nhập hoặc sửa.`);
+      setInvalidSubmitCount((count) => count + 1);
+      return;
+    }
     setPending(true);
     setError(null);
-    setMessage(null);
     setCreateFieldErrors({});
     try {
       const scheduledStartMinutes = toMinutes(form.scheduledStart);
@@ -874,7 +964,7 @@ export function StaffWorkspace({
         requiredLiveMinutes === null ||
         requiredLiveMinutes < 1
       ) {
-        throw new Error("Ca làm và thời lượng Live phải có định dạng HH:mm hợp lệ.");
+        throw new Error("Ca làm và thời lượng Live phải đủ giờ và phút, ví dụ 06:00.");
       }
       const response = await fetch("/api/staff/onboard", {
         method: "POST",
@@ -914,6 +1004,7 @@ export function StaffWorkspace({
       const payload = (await response.json()) as ApiEnvelope<BranchStaffDto>;
       if (!response.ok || !payload.data) {
         setCreateFieldErrors(staffProfileFieldErrorsFrom(payload, response.status));
+        setInvalidSubmitCount((count) => count + 1);
         throw new Error(messageFrom(payload, "Không thể thêm nhân viên."));
       }
 
@@ -931,8 +1022,12 @@ export function StaffWorkspace({
           );
         }
       }
-      await reloadStaff(payload.data.id);
+      // Không chọn hồ sơ vừa tạo: thông báo bên dưới chỉ hiện khi không có hồ sơ nào đang mở.
+      await reloadStaff();
       setBranchFilter(payload.data.branch.id);
+      setStatusFilter("ACTIVE");
+      setCategoryFilter("ALL");
+      setSearch("");
       setShowCreate(false);
       setCreateFiles({});
       setCreateFieldErrors({});
@@ -972,6 +1067,7 @@ export function StaffWorkspace({
       const payload = (await response.json()) as ApiEnvelope<BranchStaffDto>;
       if (!response.ok || !payload.data) {
         setEditFieldErrors(staffProfileFieldErrorsFrom(payload, response.status));
+        setInvalidSubmitCount((count) => count + 1);
         throw new Error(
           messageFrom(
             payload,
@@ -1008,7 +1104,7 @@ export function StaffWorkspace({
         requiredLiveMinutes === null ||
         requiredLiveMinutes < 1
       ) {
-        throw new Error("Ca làm và thời lượng Live phải có định dạng HH:mm hợp lệ.");
+        throw new Error("Ca làm và thời lượng Live phải đủ giờ và phút, ví dụ 06:00.");
       }
       const updating = schedule.id !== null && schedule.version !== null;
       const endpoint = updating
@@ -1033,16 +1129,7 @@ export function StaffWorkspace({
         throw new Error(messageFrom(payload, "Không thể thiết lập ca mới."));
       }
       await Promise.all([reloadStaff(selected.id), loadScheduleHistory(selected.id)]);
-      setSchedule({
-        id: null,
-        version: null,
-        name: "Ca Live",
-        scheduledStart: "09:00",
-        scheduledEnd: "15:00",
-        requiredLive: "06:00",
-        effectiveFrom: businessToday(),
-        effectiveTo: "",
-      });
+      startSchedule(emptySchedule());
       setMessage(updating ? "Đã cập nhật ca làm." : "Đã lưu ca mới theo ngày hiệu lực.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Không thể thiết lập ca mới.");
@@ -1181,7 +1268,7 @@ export function StaffWorkspace({
     setMessage(null);
     setEditFieldErrors({});
     const current = person.currentSchedule;
-    setSchedule({
+    startSchedule({
       id: null,
       version: null,
       name: current?.name ?? "Ca Live",
@@ -1216,73 +1303,99 @@ export function StaffWorkspace({
   }
 
   return (
-    <section className="mt-6 space-y-4">
-      <div className="grid gap-3 rounded-2xl border border-slate-200 bg-white p-4 md:grid-cols-2 xl:grid-cols-5">
-        <Field label="Cơ sở">
-          <select value={branchFilter} onChange={(event) => setBranchFilter(event.target.value)}>
-            {initialBranches.map((branch) => (
-              <option key={branch.id} value={branch.id}>
-                {branch.code} — {branch.name}
-              </option>
-            ))}
-          </select>
-        </Field>
-        <Field label="Trạng thái">
-          <select value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
-            <option value="ALL">Tất cả</option>
-            <option value="ACTIVE">Đang làm</option>
-            <option value="ON_LEAVE">Tạm nghỉ</option>
-            {showInactive ? <option value="TERMINATED">Đã nghỉ việc</option> : null}
-          </select>
-        </Field>
-        <Field label="Loại nhân sự">
-          <select
-            value={categoryFilter}
-            onChange={(event) => setCategoryFilter(event.target.value)}
-          >
-            <option value="ALL">Tất cả</option>
-            <option value="PROBATION">Thử việc</option>
-            <option value="OFFICIAL">Chính thức</option>
-            <option value="CONTRACTOR">Hợp đồng</option>
-            <option value="INTERN">Thực tập</option>
-          </select>
-        </Field>
-        <Field label="Tìm kiếm">
-          <input
-            placeholder="Tên, mã hồ sơ, mã máy, TikTok, SĐT"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-          />
-        </Field>
-        <div className="flex items-end justify-end gap-2">
-          {capabilities.canTerminateStaff ? (
-            <button
-              className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
-              disabled={pending}
+    <section className="-mt-1 min-w-0">
+      {showCreate ? null : (
+        <>
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-3">
+            <h1 className="w-full text-[1.75rem] font-bold leading-10 tracking-tight 2xl:w-auto">
+              Nhân viên
+            </h1>
+            <FilterField className="basis-44 md:max-w-60" label="Cơ sở">
+              <select
+                value={branchFilter}
+                onChange={(event) => setBranchFilter(event.target.value)}
+              >
+                {initialBranches.map((branch) => (
+                  <option key={branch.id} value={branch.id}>
+                    {branch.code} — {branch.name}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-32 md:max-w-40" label="Trạng thái">
+              <select
+                disabled={listLoading}
+                value={statusFilter}
+                onChange={(event) => void changeStatusFilter(event.target.value)}
+              >
+                <option value="ACTIVE">Đang làm</option>
+                <option value="ON_LEAVE">Tạm nghỉ</option>
+                {capabilities.canTerminateStaff ? (
+                  <option value="TERMINATED">Đã nghỉ việc</option>
+                ) : null}
+                <option value="ALL">Tất cả</option>
+              </select>
+            </FilterField>
+            <FilterField className="basis-32 md:max-w-40" label="Loại nhân sự">
+              <select
+                value={categoryFilter}
+                onChange={(event) => setCategoryFilter(event.target.value)}
+              >
+                <option value="ALL">Tất cả</option>
+                {Object.entries(employmentCategoryLabels).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </FilterField>
+            <FilterField className="basis-56 md:max-w-80" label="Tìm kiếm">
+              <input
+                placeholder="Tên, mã, TikTok, số điện thoại"
+                type="search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+            </FilterField>
+            <Button
+              className="min-h-11 whitespace-nowrap md:ml-auto"
               type="button"
-              onClick={() => void toggleInactive()}
+              onClick={() => {
+                setForm((current) => ({ ...current, branchId: branchFilter }));
+                setCreateFieldErrors({});
+                setError(null);
+                setMessage(null);
+                setShowCreate(true);
+              }}
             >
-              {showInactive ? "Ẩn nhân viên đã nghỉ" : "Hiện nhân viên đã nghỉ"}
-            </button>
-          ) : null}
-          <Button
-            type="button"
-            onClick={() => {
-              setShowCreate((value) => !value);
-              setCreateFieldErrors({});
-            }}
-          >
-            {showCreate ? "Đóng form" : "Thêm nhân viên"}
-          </Button>
-        </div>
-      </div>
-
-      {message && !selected ? <Notice tone="success">{message}</Notice> : null}
-      {error && !selected ? <Notice tone="error">{error}</Notice> : null}
+              Thêm nhân viên
+            </Button>
+          </div>
+          <div className="mt-3 space-y-3">
+            {message && !selected ? <Notice tone="success">{message}</Notice> : null}
+            {error && !selected ? <Notice tone="error">{error}</Notice> : null}
+            <p aria-live="polite" className="text-sm text-slate-500">
+              {listLoading
+                ? "Đang tải danh sách…"
+                : `${filteredStaff.length} nhân viên. Bấm vào tên để mở hồ sơ.`}
+            </p>
+          </div>
+          <div className="mt-1">
+            <StaffListTable
+              emptyMessage="Không có nhân viên phù hợp bộ lọc trong phạm vi của bạn."
+              onSelect={openDetails}
+              staff={filteredStaff}
+            />
+          </div>
+        </>
+      )}
 
       {showCreate ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-5">
-          <h2 className="text-lg font-semibold">Hồ sơ nhân viên mới</h2>
+        <div ref={createFormRef}>
+          <h1 className="text-[1.75rem] font-bold leading-10 tracking-tight">Thêm nhân viên</h1>
+          <p className="mt-1 text-sm text-slate-600">
+            Ô có dấu <span className="text-rose-700">*</span> là bắt buộc.
+          </p>
           <FormSections
             capabilities={capabilities}
             errors={createFieldErrors}
@@ -1296,47 +1409,56 @@ export function StaffWorkspace({
               setCreateFieldErrors((current) => ({ ...current, [field]: undefined }))
             }
           />
-          <h3 className="mt-6 font-semibold">Ca làm ban đầu</h3>
+          <h3 className="mt-7 text-lg font-semibold">Ca làm ban đầu</h3>
           <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Field label="Tên ca">
+            <Field error={createFieldErrors.scheduleName?.[0]} label="Tên ca" required>
               <input
+                aria-invalid={createFieldErrors.scheduleName ? true : undefined}
+                required
                 value={form.scheduleName}
-                onChange={(event) =>
-                  setForm((value) => ({ ...value, scheduleName: event.target.value }))
-                }
+                onChange={(event) => changeScheduleField("scheduleName", event.target.value)}
               />
             </Field>
-            <Field label="Check-in chuẩn">
+            <Field error={createFieldErrors.scheduledStart?.[0]} label="Giờ vào" required>
               <input
                 type="time"
+                aria-invalid={createFieldErrors.scheduledStart ? true : undefined}
+                required
                 value={form.scheduledStart}
-                onChange={(event) =>
-                  setForm((value) => ({ ...value, scheduledStart: event.target.value }))
-                }
+                onChange={(event) => changeScheduleField("scheduledStart", event.target.value)}
               />
             </Field>
-            <Field label="Check-out chuẩn">
+            <Field error={createFieldErrors.scheduledEnd?.[0]} label="Giờ ra" required>
               <input
                 type="time"
+                aria-invalid={createFieldErrors.scheduledEnd ? true : undefined}
+                required
                 value={form.scheduledEnd}
-                onChange={(event) =>
-                  setForm((value) => ({ ...value, scheduledEnd: event.target.value }))
-                }
+                onChange={(event) => changeScheduleField("scheduledEnd", event.target.value)}
               />
             </Field>
-            <Field label="Live cơ bản (HH:mm)">
+            <Field
+              error={createFieldErrors.requiredLive?.[0]}
+              label="Live tối thiểu (giờ:phút)"
+              required
+            >
               <input
                 type="time"
+                aria-invalid={createFieldErrors.requiredLive ? true : undefined}
+                required
                 value={form.requiredLive}
-                onChange={(event) =>
-                  setForm((value) => ({ ...value, requiredLive: event.target.value }))
-                }
+                onChange={(event) => changeScheduleField("requiredLive", event.target.value)}
               />
             </Field>
           </div>
+          {createFieldErrors.initialSchedule?.[0] ? (
+            <p className="mt-2 text-sm text-rose-700" role="alert">
+              {createFieldErrors.initialSchedule[0]}
+            </p>
+          ) : null}
           {capabilities.canUploadPrivateDocuments ? (
             <>
-              <h3 className="mt-6 font-semibold">Ảnh riêng tư (không bắt buộc)</h3>
+              <h3 className="mt-7 text-lg font-semibold">Ảnh riêng tư (không bắt buộc)</h3>
               <div className="mt-3 grid gap-4 md:grid-cols-3">
                 <FilePicker
                   label="CCCD mặt trước"
@@ -1357,7 +1479,19 @@ export function StaffWorkspace({
               </div>
             </>
           ) : null}
-          <div className="mt-4 flex justify-end">
+          <div className="sticky bottom-0 z-30 -mx-4 mt-6 flex flex-wrap items-center justify-end gap-3 border-y border-slate-200 bg-white px-4 py-2 sm:-mx-7 sm:px-7">
+            <div className="min-w-0 flex-1 basis-60">
+              {error ? <Notice tone="error">{error}</Notice> : null}
+            </div>
+            <Button
+              className="min-h-11"
+              disabled={pending}
+              onClick={leaveCreate}
+              type="button"
+              variant="secondary"
+            >
+              Hủy
+            </Button>
             <Button
               disabled={
                 !canSubmitStaffOnboarding({
@@ -1376,74 +1510,6 @@ export function StaffWorkspace({
         </div>
       ) : null}
 
-      <div className="overflow-auto rounded-2xl border border-slate-200 bg-white">
-        <table className="min-w-[1560px] text-sm">
-          <thead className="bg-slate-100 text-left">
-            <tr>
-              <th className="px-4 py-3">Mã nhân viên</th>
-              <th className="px-4 py-3">Mã máy chấm công</th>
-              <th className="px-4 py-3">Họ và tên</th>
-              <th className="px-4 py-3">Tên kênh TikTok</th>
-              <th className="px-4 py-3">ID TikTok</th>
-              <th className="px-4 py-3">Số điện thoại</th>
-              <th className="px-4 py-3">Cơ sở</th>
-              <th className="whitespace-nowrap px-4 py-3">Ngày thử việc</th>
-              <th className="whitespace-nowrap px-4 py-3">Ngày chính thức</th>
-              <th className="px-4 py-3">Ca hiện hành</th>
-              <th className="px-4 py-3">Trạng thái</th>
-              <th className="px-4 py-3">Thao tác</th>
-            </tr>
-          </thead>
-          <tbody>
-            {filteredStaff.map((person) => (
-              <tr className="border-t border-slate-200" key={person.id}>
-                <td className="px-4 py-3 font-medium">{person.staffCode}</td>
-                <td className="px-4 py-3">{person.attendanceMachineCode ?? "Chưa cập nhật"}</td>
-                <td className="px-4 py-3 font-medium">{person.fullName}</td>
-                <td className="px-4 py-3">{person.streamingAlias ?? "—"}</td>
-                <td className="px-4 py-3">
-                  {person.tiktokChannelId ? `@${person.tiktokChannelId}` : "—"}
-                </td>
-                <td className="px-4 py-3">{person.phone ?? "—"}</td>
-                <td className="px-4 py-3">
-                  {person.branch.code} — {person.branch.name}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3">
-                  {displayBusinessDate(person.joinedDate) ?? "—"}
-                </td>
-                <td className="whitespace-nowrap px-4 py-3">
-                  {displayBusinessDate(person.officialDate) ?? "—"}
-                </td>
-                <td className="px-4 py-3">
-                  {person.currentSchedule
-                    ? `${toTime(person.currentSchedule.scheduledStartMinutes)}–${toTime(
-                        person.currentSchedule.scheduledEndMinutes,
-                      )}`
-                    : "Chưa có"}
-                </td>
-                <td className="px-4 py-3">
-                  {person.employmentStatus === "ACTIVE"
-                    ? "Đang làm"
-                    : person.employmentStatus === "TERMINATED"
-                      ? "Đã nghỉ việc"
-                      : "Tạm nghỉ"}
-                </td>
-                <td className="px-4 py-3">
-                  <Button type="button" onClick={() => openDetails(person)}>
-                    Xem hồ sơ
-                  </Button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        {filteredStaff.length === 0 ? (
-          <p className="p-8 text-center text-sm text-slate-500">
-            Không có nhân viên phù hợp bộ lọc trong phạm vi của bạn.
-          </p>
-        ) : null}
-      </div>
-
       {selected && editForm ? (
         <div
           aria-hidden={showRestoreDialog ? true : undefined}
@@ -1452,29 +1518,30 @@ export function StaffWorkspace({
           className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/50 p-2 sm:p-4"
           role="dialog"
         >
-          <div className="flex max-h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+          <div className="flex max-h-[94dvh] w-full max-w-6xl flex-col overflow-hidden rounded-xl bg-white shadow-xl">
             <div
               className="z-10 flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-slate-200 bg-white p-4 sm:p-5"
               data-testid="staff-profile-header"
             >
               <div className="min-w-0 flex-1 basis-64">
                 <h2 className="break-words text-xl font-semibold">{selected.fullName}</h2>
-                <p className="break-words text-sm text-slate-600">
-                  {selected.staffCode} · {selected.branch.code} — {selected.branch.name}
+                <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 break-words text-sm text-slate-600">
+                  <StaffStatusBadge status={selected.employmentStatus}>
+                    {selected.employmentStatus === "TERMINATED"
+                      ? `Đã nghỉ việc từ ${displayBusinessDate(selected.terminationDate) ?? "chưa rõ ngày"}`
+                      : undefined}
+                  </StaffStatusBadge>
+                  <span>
+                    {selected.staffCode}, {selected.branch.code} — {selected.branch.name}
+                  </span>
                 </p>
-                {selected.employmentStatus === "TERMINATED" ? (
-                  <p className="mt-1 text-sm font-medium text-rose-700">
-                    Đã nghỉ việc từ{" "}
-                    {displayBusinessDate(selected.terminationDate) ?? "chưa rõ ngày"}
-                  </p>
-                ) : null}
               </div>
               <div className="flex max-w-full shrink-0 flex-wrap justify-end gap-2 max-sm:w-full">
                 {!editing &&
                 capabilities.canRestoreStaff &&
                 selected.employmentStatus === "TERMINATED" ? (
                   <button
-                    className="rounded-lg bg-emerald-800 px-4 py-2 font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
+                    className="min-h-11 rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
                     disabled={pending}
                     ref={restoreTriggerRef}
                     type="button"
@@ -1493,28 +1560,11 @@ export function StaffWorkspace({
                   >
                     Chỉnh sửa
                   </Button>
-                ) : editing ? (
-                  <>
-                    <button
-                      className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                      type="button"
-                      onClick={() => {
-                        setEditing(false);
-                        setEditFieldErrors({});
-                        setEditForm(profileForm(selected));
-                      }}
-                    >
-                      Hủy
-                    </button>
-                    <Button disabled={pending} type="button" onClick={() => void saveProfile()}>
-                      {pending ? "Đang lưu..." : "Lưu thay đổi"}
-                    </Button>
-                  </>
                 ) : null}
                 <button
                   aria-label="Đóng"
-                  className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                  onClick={closeDetails}
+                  className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100 max-md:min-h-11"
+                  onClick={requestCloseDetails}
                   ref={profileCloseButtonRef}
                   type="button"
                 >
@@ -1538,59 +1588,25 @@ export function StaffWorkspace({
                 </div>
               ) : null}
               {editing ? (
-                <FormSections
-                  capabilities={capabilities}
-                  errors={editFieldErrors}
-                  form={editForm}
-                  setForm={setCurrentEditForm}
-                  onFieldChanged={(field) => {
-                    setError(null);
-                    setEditFieldErrors((current) => ({ ...current, [field]: undefined }));
-                  }}
-                />
+                <div ref={editFormRef}>
+                  <FormSections
+                    capabilities={capabilities}
+                    errors={editFieldErrors}
+                    form={editForm}
+                    setForm={setCurrentEditForm}
+                    onFieldChanged={(field) => {
+                      setError(null);
+                      setEditFieldErrors((current) => ({ ...current, [field]: undefined }));
+                    }}
+                  />
+                </div>
               ) : (
-                <ProfileReadOnly canViewSalary={capabilities.canViewSalary} person={selected} />
+                <StaffProfileSummary canViewSalary={capabilities.canViewSalary} person={selected} />
               )}
 
-              {!editing &&
-              capabilities.canCorrectStartDate &&
-              selected.employmentStatus !== "TERMINATED" ? (
-                <section className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <h3 className="font-semibold text-amber-950">Ngày bắt đầu dữ liệu lịch sử</h3>
-                      <p className="mt-1 text-sm text-amber-900">
-                        Ngày gia nhập: {displayBusinessDate(selected.joinedDate) ?? "chưa có"} ·
-                        Phân công tại {selected.branch.code}: từ{" "}
-                        {displayBusinessDate(selected.assignmentEffectiveFrom)}
-                      </p>
-                      {selected.joinedDate &&
-                      selected.joinedDate < selected.assignmentEffectiveFrom ? (
-                        <p className="mt-2 text-sm font-medium text-rose-700" role="status">
-                          Phân công bắt đầu sau ngày gia nhập nên nhân viên có thể bị ẩn khỏi chấm
-                          công tháng cũ.
-                        </p>
-                      ) : (
-                        <p className="mt-2 text-sm text-amber-800">
-                          Chỉ dùng thao tác hồi tố khi hồ sơ được tạo nhầm ngày bắt đầu.
-                        </p>
-                      )}
-                    </div>
-                    <button
-                      className="shrink-0 rounded-lg bg-amber-900 px-4 py-2 text-sm font-semibold text-white hover:bg-amber-800 disabled:opacity-50"
-                      disabled={pending}
-                      type="button"
-                      onClick={openStartDateDialog}
-                    >
-                      Đồng bộ ngày bắt đầu
-                    </button>
-                  </div>
-                </section>
-              ) : null}
-
-              <div className="mt-5 grid gap-5 lg:grid-cols-2">
-                <section className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-semibold">Ca làm</h3>
+              <div className="mt-6 grid gap-x-10 gap-y-6 lg:grid-cols-2">
+                <section>
+                  <h3 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">Ca làm</h3>
                   <p className="mt-1 text-sm text-slate-600">
                     Ca hiện hành:{" "}
                     {selected.currentSchedule
@@ -1603,6 +1619,9 @@ export function StaffWorkspace({
                   </p>
                   {editing && capabilities.canEditSchedule ? (
                     <>
+                      <p className="mt-1 text-sm text-slate-600">
+                        Ca làm lưu bằng nút riêng ngay bên dưới.
+                      </p>
                       <div className="mt-4 grid gap-3 sm:grid-cols-2">
                         <Field label="Tên ca">
                           <input
@@ -1636,7 +1655,7 @@ export function StaffWorkspace({
                             }
                           />
                         </Field>
-                        <Field label="Check-in chuẩn">
+                        <Field label="Giờ vào">
                           <input
                             type="time"
                             value={schedule.scheduledStart}
@@ -1648,7 +1667,7 @@ export function StaffWorkspace({
                             }
                           />
                         </Field>
-                        <Field label="Check-out chuẩn">
+                        <Field label="Giờ ra">
                           <input
                             type="time"
                             value={schedule.scheduledEnd}
@@ -1660,7 +1679,7 @@ export function StaffWorkspace({
                             }
                           />
                         </Field>
-                        <Field label="Live cơ bản">
+                        <Field label="Live tối thiểu (giờ:phút)">
                           <input
                             type="time"
                             value={schedule.requiredLive}
@@ -1676,20 +1695,9 @@ export function StaffWorkspace({
                       <div className="mt-3 flex justify-end gap-2">
                         {schedule.id ? (
                           <button
-                            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                            className="min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100 max-md:min-h-11"
                             type="button"
-                            onClick={() =>
-                              setSchedule({
-                                id: null,
-                                version: null,
-                                name: "Ca Live",
-                                scheduledStart: "09:00",
-                                scheduledEnd: "15:00",
-                                requiredLive: "06:00",
-                                effectiveFrom: businessToday(),
-                                effectiveTo: "",
-                              })
-                            }
+                            onClick={() => startSchedule(emptySchedule())}
                           >
                             Hủy sửa ca
                           </button>
@@ -1704,7 +1712,7 @@ export function StaffWorkspace({
                       </div>
                     </>
                   ) : null}
-                  <div className="mt-4 max-h-40 overflow-auto rounded-lg bg-slate-50 p-3 text-sm">
+                  <div className="mt-3 max-h-48 overflow-auto text-sm">
                     <strong>Lịch sử ca</strong>
                     {scheduleHistory.length ? (
                       <ul className="mt-2 space-y-1">
@@ -1714,12 +1722,12 @@ export function StaffWorkspace({
                             key={item.id}
                           >
                             <span className="min-w-0 break-words">
-                              {item.effectiveFrom}
+                              {displayBusinessDate(item.effectiveFrom)}
                               {item.effectiveTo
-                                ? ` đến ${item.effectiveTo}`
-                                : " đến hiện tại"}: {item.name} ·{" "}
-                              {toTime(item.scheduledStartMinutes)}–
-                              {toTime(item.scheduledEndMinutes)} · Live{" "}
+                                ? ` đến ${displayBusinessDate(item.effectiveTo)}`
+                                : " đến nay"}
+                              : {item.name}, {toTime(item.scheduledStartMinutes)}–
+                              {toTime(item.scheduledEndMinutes)}, Live{" "}
                               {toTime(item.requiredLiveMinutes)}
                             </span>
                             {editing && capabilities.canEditSchedule ? (
@@ -1727,7 +1735,7 @@ export function StaffWorkspace({
                                 className="shrink-0 rounded border border-slate-300 px-2 py-1 text-xs"
                                 type="button"
                                 onClick={() =>
-                                  setSchedule({
+                                  startSchedule({
                                     id: item.id,
                                     version: item.version,
                                     name: item.name,
@@ -1751,11 +1759,14 @@ export function StaffWorkspace({
                   </div>
                 </section>
 
-                <section className="rounded-xl border border-slate-200 p-4">
-                  <h3 className="font-semibold">Tài liệu riêng tư</h3>
-                  <p className="mt-1 text-sm text-slate-600">
-                    Chế độ xem chỉ hiển thị trạng thái. Hệ thống không tự tải ảnh hoặc tạo signed
-                    URL.
+                <section>
+                  <h3 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+                    Ảnh CCCD và QR ngân hàng
+                  </h3>
+                  <p className="mt-2 text-sm text-slate-600">
+                    {editing
+                      ? "Ảnh được lưu ngay sau khi chọn."
+                      : "Bấm Chỉnh sửa để xem hoặc thay ảnh."}
                   </p>
                   <div className="mt-4 grid gap-3 sm:grid-cols-3">
                     <PrivateDocumentCard
@@ -1813,27 +1824,85 @@ export function StaffWorkspace({
               </div>
 
               {!editing &&
+              capabilities.canCorrectStartDate &&
+              selected.employmentStatus !== "TERMINATED" ? (
+                <section className="mt-3 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 py-3">
+                  <div className="min-w-0 flex-1 basis-72">
+                    <h3 className="font-semibold">Hồ sơ tạo nhầm ngày bắt đầu?</h3>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Sửa cùng lúc ngày gia nhập, phân công và lịch sử việc làm.
+                    </p>
+                    {selected.joinedDate &&
+                    selected.joinedDate < selected.assignmentEffectiveFrom ? (
+                      <p
+                        className="mt-2 rounded-lg bg-amber-50 p-3 text-sm text-amber-900"
+                        role="status"
+                      >
+                        Phân công bắt đầu sau ngày gia nhập nên nhân viên có thể bị ẩn khỏi chấm
+                        công tháng cũ.
+                      </p>
+                    ) : null}
+                  </div>
+                  <Button
+                    disabled={pending}
+                    type="button"
+                    variant="secondary"
+                    onClick={openStartDateDialog}
+                  >
+                    Đồng bộ ngày bắt đầu
+                  </Button>
+                </section>
+              ) : null}
+
+              {!editing &&
               capabilities.canTerminateStaff &&
               selected.employmentStatus !== "TERMINATED" ? (
-                <section className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4">
-                  <h3 className="font-semibold text-rose-900">Cho nhân viên nghỉ việc</h3>
-                  <p className="mt-1 text-sm text-rose-800">
-                    Dữ liệu lịch sử vẫn được giữ nguyên; thao tác này không xóa chấm công hay bảng
-                    lương.
-                  </p>
-                  <div className="mt-3 flex justify-end">
-                    <button
-                      className="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white hover:bg-rose-800 disabled:opacity-50"
-                      disabled={pending}
-                      type="button"
-                      onClick={openTerminationDialog}
-                    >
-                      Cho nhân viên nghỉ việc
-                    </button>
+                <section className="flex flex-wrap items-center justify-between gap-3 py-3">
+                  <div className="min-w-0 flex-1 basis-72">
+                    <h3 className="font-semibold">Nhân viên không làm nữa?</h3>
+                    <p className="mt-1 text-sm text-slate-600">
+                      Chấm công và bảng lương cũ vẫn được giữ nguyên.
+                    </p>
                   </div>
+                  <Button
+                    disabled={pending}
+                    type="button"
+                    variant="outline-danger"
+                    onClick={openTerminationDialog}
+                  >
+                    Cho nhân viên nghỉ việc
+                  </Button>
                 </section>
               ) : null}
             </div>
+            {editing ? (
+              <div
+                className={`flex shrink-0 flex-wrap items-center justify-end gap-3 border-t px-4 py-2 sm:px-5 ${
+                  profileDirty ? "border-amber-300 bg-[#fff3c9]" : "border-slate-200 bg-white"
+                }`}
+              >
+                <p aria-live="polite" className="min-w-0 flex-1 basis-40 text-sm">
+                  {profileDirty ? <strong>Có thay đổi chưa lưu.</strong> : "Chưa có thay đổi."}
+                </p>
+                <Button
+                  className="min-h-11"
+                  disabled={pending}
+                  type="button"
+                  variant="secondary"
+                  onClick={leaveEditing}
+                >
+                  Hủy
+                </Button>
+                <Button
+                  className="min-h-11 whitespace-nowrap"
+                  disabled={pending || !profileDirty}
+                  type="button"
+                  onClick={() => void saveProfile()}
+                >
+                  {pending ? "Đang lưu..." : "Lưu thay đổi"}
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
@@ -1849,19 +1918,19 @@ export function StaffWorkspace({
           className="fixed inset-0 z-[70] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
           role="dialog"
         >
-          <div className="w-full max-w-xl rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="w-full max-w-xl rounded-xl bg-white p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2 className="break-words text-xl font-semibold" id="correct-start-date-title">
                   Đồng bộ ngày bắt đầu
                 </h2>
                 <p className="mt-1 break-words text-sm text-slate-600">
-                  {selected.fullName} · {selected.staffCode} · {selected.branch.code}
+                  {selected.fullName}, {selected.staffCode}, {selected.branch.code}
                 </p>
               </div>
               <button
                 aria-label="Đóng điều chỉnh ngày bắt đầu"
-                className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="shrink-0 min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100 max-md:min-h-11"
                 disabled={pending}
                 type="button"
                 onClick={closeStartDateDialog}
@@ -1880,19 +1949,15 @@ export function StaffWorkspace({
               </p>
               <dl className="mt-3 grid gap-2 sm:grid-cols-2">
                 <div>
-                  <dt className="text-xs font-medium uppercase text-amber-700">
-                    Ngày gia nhập hiện tại
-                  </dt>
+                  <dt className="text-xs font-medium text-amber-700">Ngày gia nhập hiện tại</dt>
                   <dd>{displayBusinessDate(selected.joinedDate) ?? "Chưa có"}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium uppercase text-amber-700">
-                    Phân công hiện tại từ
-                  </dt>
+                  <dt className="text-xs font-medium text-amber-700">Phân công hiện tại từ</dt>
                   <dd>{displayBusinessDate(selected.assignmentEffectiveFrom)}</dd>
                 </div>
                 <div>
-                  <dt className="text-xs font-medium uppercase text-amber-700">Ca sớm nhất từ</dt>
+                  <dt className="text-xs font-medium text-amber-700">Ca sớm nhất từ</dt>
                   <dd>
                     {displayBusinessDate(
                       scheduleHistory[scheduleHistory.length - 1]?.effectiveFrom ??
@@ -1944,7 +2009,7 @@ export function StaffWorkspace({
 
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
-                className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 disabled={pending}
                 type="button"
                 onClick={closeStartDateDialog}
@@ -1952,7 +2017,7 @@ export function StaffWorkspace({
                 Hủy
               </button>
               <button
-                className="rounded-lg bg-slate-950 px-4 py-2 font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                className="min-h-11 rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
                 disabled={pending}
                 type="button"
                 onClick={() => void correctStartDate()}
@@ -1975,7 +2040,7 @@ export function StaffWorkspace({
           className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-slate-950/60 p-4"
           role="alertdialog"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white p-5 shadow-2xl">
+          <div className="w-full max-w-lg rounded-xl bg-white p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <h2
@@ -1985,12 +2050,12 @@ export function StaffWorkspace({
                   Xác nhận cho nhân viên nghỉ việc
                 </h2>
                 <p className="mt-1 break-words text-sm text-slate-600">
-                  {selected.fullName} · {selected.staffCode}
+                  {selected.fullName}, {selected.staffCode}
                 </p>
               </div>
               <button
                 aria-label="Đóng xác nhận nghỉ việc"
-                className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="shrink-0 min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100 max-md:min-h-11"
                 disabled={pending}
                 type="button"
                 onClick={closeTerminationDialog}
@@ -2034,7 +2099,7 @@ export function StaffWorkspace({
 
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
-                className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 disabled={pending}
                 type="button"
                 onClick={closeTerminationDialog}
@@ -2042,7 +2107,7 @@ export function StaffWorkspace({
                 Hủy
               </button>
               <button
-                className="rounded-lg bg-rose-700 px-4 py-2 font-medium text-white hover:bg-rose-800 disabled:opacity-50"
+                className="min-h-11 rounded-lg bg-rose-700 px-4 py-2 font-semibold text-white hover:bg-rose-800 disabled:opacity-50"
                 disabled={pending}
                 type="button"
                 onClick={() => void terminateSelected()}
@@ -2067,7 +2132,7 @@ export function StaffWorkspace({
           role="alertdialog"
         >
           <div
-            className={`max-h-[94dvh] w-full overflow-y-auto rounded-2xl bg-white p-5 shadow-2xl ${
+            className={`max-h-[94dvh] w-full overflow-y-auto rounded-xl bg-white p-5 shadow-2xl ${
               isManualRestoreMode ? "max-w-2xl" : "max-w-lg"
             }`}
             ref={restoreDialogPanelRef}
@@ -2080,12 +2145,12 @@ export function StaffWorkspace({
                     : "Xác nhận hoàn tác nghỉ việc"}
                 </h2>
                 <p className="mt-1 break-words text-sm text-slate-600">
-                  {selected.fullName} · {selected.staffCode}
+                  {selected.fullName}, {selected.staffCode}
                 </p>
               </div>
               <button
                 aria-label="Đóng hoàn tác nghỉ việc"
-                className="shrink-0 rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className="shrink-0 min-h-10 rounded-lg border border-slate-300 px-4 text-sm font-semibold hover:bg-slate-100 max-md:min-h-11"
                 disabled={pending}
                 type="button"
                 onClick={closeRestoreDialog}
@@ -2194,13 +2259,7 @@ export function StaffWorkspace({
                     <input
                       readOnly
                       value={
-                        manualRestorePreview.suggestedEmploymentCategory === "OFFICIAL"
-                          ? "Chính thức"
-                          : manualRestorePreview.suggestedEmploymentCategory === "PROBATION"
-                            ? "Thử việc"
-                            : manualRestorePreview.suggestedEmploymentCategory === "CONTRACTOR"
-                              ? "Cộng tác viên"
-                              : "Thực tập"
+                        employmentCategoryLabels[manualRestorePreview.suggestedEmploymentCategory]
                       }
                     />
                   </Field>
@@ -2285,7 +2344,7 @@ export function StaffWorkspace({
                     </div>
                   </div>
                 ) : (
-                  <p className="rounded-xl border border-sky-200 bg-sky-50 p-4 text-sm text-sky-900">
+                  <p className="rounded-xl border border-brand-200 bg-brand-50 p-4 text-sm text-brand-900">
                     Không có phân công cũ cần mở lại. Sau khi khôi phục trạng thái, hãy tạo phân
                     công mới nếu nhân viên cần xuất hiện trong phạm vi cơ sở.
                   </p>
@@ -2356,7 +2415,7 @@ export function StaffWorkspace({
               ) : null}
               {manualRestoreAvailable && !isManualRestoreMode ? (
                 <button
-                  className="mt-3 rounded-lg border border-emerald-700 px-4 py-2 text-sm font-medium text-emerald-800 hover:bg-emerald-50"
+                  className="mt-3 rounded-lg border border-brand-700 px-4 py-2 text-sm font-medium text-brand-800 hover:bg-brand-50"
                   ref={manualRestoreTriggerRef}
                   type="button"
                   onClick={() => void loadManualRestorePreview()}
@@ -2368,7 +2427,7 @@ export function StaffWorkspace({
 
             <div className="mt-5 flex flex-wrap justify-end gap-2">
               <button
-                className="rounded-lg border border-slate-300 px-4 py-2 font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                className="min-h-11 rounded-lg border border-slate-300 px-4 py-2 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
                 disabled={pending}
                 type="button"
                 onClick={closeRestoreDialog}
@@ -2377,7 +2436,7 @@ export function StaffWorkspace({
               </button>
               {isManualRestoreMode ? (
                 <button
-                  className="rounded-lg bg-emerald-800 px-4 py-2 font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
+                  className="min-h-11 rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
                   disabled={pending || !canSubmitManualRestore}
                   type="button"
                   onClick={() => void restoreSelectedManually()}
@@ -2386,7 +2445,7 @@ export function StaffWorkspace({
                 </button>
               ) : (
                 <button
-                  className="rounded-lg bg-emerald-800 px-4 py-2 font-medium text-white hover:bg-emerald-900 disabled:opacity-50"
+                  className="min-h-11 rounded-lg bg-brand-700 px-4 py-2 font-semibold text-white hover:bg-brand-800 disabled:opacity-50"
                   disabled={pending || !restoreReason.trim()}
                   type="button"
                   onClick={() => void restoreSelected()}
@@ -2432,10 +2491,12 @@ function FormSections<T extends StaffProfileEditorValues & { branchId?: string }
     <>
       {includeBranch && form.branchId !== undefined ? (
         <>
-          <h3 className="mt-5 font-semibold">Phân công ban đầu</h3>
+          <h3 className="mt-6 text-lg font-semibold">Phân công ban đầu</h3>
           <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-            <Field error={errors.branchId?.[0]} label="Cơ sở">
+            <Field error={errors.branchId?.[0]} label="Cơ sở" required>
               <select
+                aria-invalid={errors.branchId ? true : undefined}
+                required
                 disabled={!capabilities.canEditAssignment}
                 value={form.branchId}
                 onChange={(event) => {
@@ -2454,6 +2515,7 @@ function FormSections<T extends StaffProfileEditorValues & { branchId?: string }
         </>
       ) : null}
       <StaffProfileFields
+        attendanceMachineCodeRequired={includeBranch}
         capabilities={capabilities}
         errors={errors}
         joinedDateRequired={includeBranch}
@@ -2476,67 +2538,6 @@ function FormSections<T extends StaffProfileEditorValues & { branchId?: string }
         values={form}
       />
     </>
-  );
-}
-
-function ProfileReadOnly({
-  canViewSalary,
-  person,
-}: Readonly<{ canViewSalary: boolean; person: BranchStaffDto }>) {
-  return (
-    <div className="mt-5 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-      <Info label="Mã nhân viên" value={person.staffCode} />
-      <Info label="Mã máy chấm công" value={person.attendanceMachineCode} />
-      <Info label="Họ và tên" value={person.fullName} />
-      <Info label="Ngày sinh" value={person.dateOfBirth} />
-      <Info label="Vị trí công việc" value={person.jobTitle} />
-      <Info label="Loại nhân sự" value={person.employmentCategory} />
-      <Info label="Ngày gia nhập" value={displayBusinessDate(person.joinedDate)} />
-      <Info
-        label={`Phân công tại ${person.branch.code} từ`}
-        value={displayBusinessDate(person.assignmentEffectiveFrom)}
-      />
-      <Info label="Ngày chính thức" value={displayBusinessDate(person.officialDate)} />
-      {person.employmentStatus === "TERMINATED" ? (
-        <Info label="Ngày nghỉ việc" value={displayBusinessDate(person.terminationDate)} />
-      ) : null}
-      <Info
-        label="Trạng thái"
-        value={
-          person.employmentStatus === "ACTIVE"
-            ? "Đang làm"
-            : person.employmentStatus === "TERMINATED"
-              ? "Đã nghỉ việc"
-              : "Tạm nghỉ"
-        }
-      />
-      {canViewSalary && person.baseSalaryAmount !== undefined ? (
-        <Info label="Lương cơ bản" value={formatMoney(person.baseSalaryAmount)} />
-      ) : null}
-      <Info label="Tên kênh TikTok / ACC" value={person.streamingAlias} />
-      <Info
-        label="ID kênh TikTok"
-        value={person.tiktokChannelId ? `@${person.tiktokChannelId}` : null}
-      />
-      <Info label="Link Facebook" value={person.facebookUrl} />
-      <Info label="Số điện thoại" value={person.phone} />
-      <Info label="Email" value={person.email} />
-      <Info label="Địa chỉ thường trú" value={person.permanentAddress} />
-      <Info label="Địa chỉ tạm trú" value={person.temporaryAddress} />
-      <Info label="Trường Đại học" value={person.university} />
-      <Info label="Tên ngân hàng" value={person.bankName} />
-      <Info label="Số tài khoản" value={person.bankAccountNumber} />
-      <Info label="Số CCCD / CMND" value={person.citizenIdNumber} />
-    </div>
-  );
-}
-
-function Info({ label, value }: Readonly<{ label: string; value: string | null }>) {
-  return (
-    <div className="min-w-0 rounded-xl bg-slate-50 p-3">
-      <p className="text-xs font-medium uppercase tracking-wide text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-sm">{value || "Chưa cập nhật"}</p>
-    </div>
   );
 }
 
@@ -2573,7 +2574,7 @@ function PrivateDocumentCard({
   onView: (() => void) | undefined;
 }>) {
   return (
-    <div className="min-w-0 rounded-xl border border-slate-200 p-3">
+    <div className="min-w-0">
       <strong className="block">{title}</strong>
       <p className="mt-1 text-sm text-slate-600">{documentStatus(document?.status)}</p>
       {document ? (
@@ -2590,16 +2591,12 @@ function PrivateDocumentCard({
             <dt className="inline font-medium">Tải lên: </dt>
             <dd className="inline">{formatUploadedAt(document.uploadedAt)}</dd>
           </div>
-          <div>
-            <dt className="inline font-medium">Phiên bản: </dt>
-            <dd className="inline">v{document.version}</dd>
-          </div>
         </dl>
       ) : null}
       {state ? (
         <p
           className={`mt-2 break-words text-xs ${
-            state.phase === "FAILED" ? "text-rose-700" : "text-sky-700"
+            state.phase === "FAILED" ? "text-rose-700" : "text-brand-700"
           }`}
         >
           {state.message}
@@ -2620,7 +2617,7 @@ function PrivateDocumentCard({
           />
           {onView ? (
             <button
-              className="mt-3 text-sm font-medium text-sky-700 underline"
+              className="mt-3 text-sm font-medium text-brand-700 underline"
               type="button"
               onClick={onView}
             >
@@ -2642,7 +2639,7 @@ function Notice({
       aria-live={tone === "success" ? "polite" : "assertive"}
       className={`rounded-xl border p-3 text-sm ${
         tone === "success"
-          ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+          ? "border-brand-200 bg-brand-50 text-brand-800"
           : "border-rose-200 bg-rose-50 text-rose-800"
       }`}
       role={tone === "success" ? "status" : "alert"}
@@ -2657,7 +2654,9 @@ function Field({
   children,
   className = "",
   error,
+  required = false,
 }: Readonly<{
+  required?: boolean;
   label: string;
   children: React.ReactNode;
   className?: string;
@@ -2665,7 +2664,7 @@ function Field({
 }>) {
   return (
     <label className={`grid gap-1 text-sm font-medium ${className}`}>
-      {label}
+      <span className={required ? requiredMarkClass : undefined}>{label}</span>
       {children}
       {error ? (
         <span className="text-xs font-normal text-rose-700" role="alert">

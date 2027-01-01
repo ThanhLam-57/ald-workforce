@@ -97,7 +97,7 @@ async function selfServiceEnabled(actor: ActorContext): Promise<void> {
     select: { id: true },
   });
   if (!company || !actor.staffId) {
-    throw new DomainError("FORBIDDEN", "KPI self-service cho quản lý chưa được bật.");
+    throw new DomainError("FORBIDDEN", "Công ty chưa mở phần tự xem KPI cho quản lý.");
   }
 }
 

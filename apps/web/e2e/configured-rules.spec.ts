@@ -18,15 +18,17 @@ test("GM chỉnh draft salary rule và publish từ Rule Center", async ({ page 
   await page.reload();
   const center = page.locator("section").filter({
     has: page.getByRole("heading", {
-      name: "Rule Center — thưởng, level, lương & KPI",
+      name: "Quy định nâng cao",
     }),
   });
   await expect(center).toBeVisible();
-  await center.getByLabel("Version", { exact: true }).selectOption(created.data.versions[0]!.id);
+  await center
+    .getByRole("combobox", { name: "Phiên bản", exact: true })
+    .selectOption(created.data.versions[0]!.id);
   await center.getByLabel("Lương cơ bản (VND)", { exact: true }).fill("13000000");
   await expect(center.getByLabel("Lý do thay đổi", { exact: true })).toHaveCount(0);
-  await center.getByRole("button", { name: "Lưu draft" }).click();
-  await expect(center.getByText("Đã lưu draft.")).toBeVisible();
+  await center.getByRole("button", { name: "Lưu bản nháp" }).click();
+  await expect(center.getByText("Đã lưu bản nháp.")).toBeVisible();
 
   const rulesResponse = await page.request.get("/api/rules/configured");
   const rules = (await rulesResponse.json()) as {

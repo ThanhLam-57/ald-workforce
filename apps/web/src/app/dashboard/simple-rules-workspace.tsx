@@ -4,6 +4,10 @@ import type { AutomaticPenaltyConditionDto, SimpleRulesDto } from "@ald/contract
 import { Button } from "@ald/ui";
 import { useCallback, useEffect, useMemo, useState } from "react";
 
+import { IntegerInput } from "./integer-input";
+import { ErrorNote, PageToolbar, SaveBar, TabBar } from "./page-ui";
+import { useUnsavedChangesGuard } from "./use-unsaved-changes-guard";
+
 type ApiPayload = Readonly<{
   data?: unknown;
   error?: Readonly<{ message?: unknown }>;
@@ -108,13 +112,84 @@ function errorMessage(payload: ApiPayload, fallback: string): string {
   return typeof payload.error?.message === "string" ? payload.error.message : fallback;
 }
 
+type RuleTab = "reward" | "monthly" | "penalty" | "salary";
+
+const ruleTabs = [
+  { id: "salary", label: "Quy định lương" },
+  { id: "reward", label: "Thưởng theo xu" },
+  { id: "monthly", label: "Thưởng tháng & cấp bậc" },
+  { id: "penalty", label: "Phạt vi phạm" },
+] as const;
+
+const monthlyColumns = [
+  ["monthlyCoinThreshold", "Mốc xu tháng", "xu"],
+  ["attendanceBonus", "Thưởng chuyên cần", "đ"],
+  ["achievementBonus", "Thưởng thành tựu", "đ"],
+  ["retainLevelBonus", "Thưởng duy trì bậc", "đ"],
+  ["jumpLevelBonus", "Thưởng nhảy bậc", "đ"],
+] as const;
+
+function monthlyRowsFrom(data: SimpleRulesDto): readonly MonthlyLevelRow[] {
+  return data.monthlyLevel.levels.map((level) => ({
+    key: `monthly-${level.code}`,
+    code: level.code,
+    name: level.name,
+    monthlyCoinThreshold: level.monthlyCoinThreshold,
+    attendanceBonus: level.attendanceBonus,
+    achievementBonus: level.achievementBonus,
+    retainLevelBonus: level.retainLevelBonus,
+    jumpLevelBonus: level.jumpLevelBonus,
+  }));
+}
+
+function salaryFormFrom({ salary }: SimpleRulesDto) {
+  return {
+    date: salary.effectiveFrom ?? today(),
+    standardDaysOff:
+      salary.standardDaysOffPerMonth === null ? "" : String(salary.standardDaysOffPerMonth),
+    probationSalaryRate: basisPointsToPercent(salary.probationSalaryRateBps),
+    standardDailyMinutes:
+      salary.standardDailyMinutes === null ? "" : String(salary.standardDailyMinutes),
+    overtimeMultiplier:
+      salary.overtimeMultiplierBps === null ? "" : String(salary.overtimeMultiplierBps / 10_000),
+    roundingUnit: salary.roundingUnit ?? ("" as const),
+    roundingMode: salary.roundingMode ?? ("" as const),
+  };
+}
+
+/** So nội dung trong ô với bản đã lưu; khóa dòng chỉ dùng cho React nên bỏ qua. */
+function signature(value: unknown): string {
+  return JSON.stringify(value, (name, item: unknown) => (name === "key" ? undefined : item));
+}
+
+function RuleStatus({
+  effectiveFrom,
+  emptyHint,
+  status,
+}: Readonly<{
+  effectiveFrom: string | null;
+  emptyHint: string;
+  status: keyof typeof statusText;
+}>) {
+  return (
+    <p className="text-[0.9375rem] text-slate-600">
+      <span
+        className={`mr-2 rounded-full px-3 py-1 text-[0.8125rem] font-semibold ${
+          status === "EMPTY" ? "bg-amber-100 text-amber-900" : "bg-brand-100 text-brand-800"
+        }`}
+      >
+        {statusText[status]}
+      </span>
+      {effectiveFrom ? `từ ${displayDate(effectiveFrom)}` : emptyHint}
+    </p>
+  );
+}
+
 export function SimpleRulesWorkspace({
   canEdit,
   branches,
 }: Readonly<{ canEdit: boolean; branches: readonly RuleBranchOption[] }>) {
-  const [activeTab, setActiveTab] = useState<"reward" | "monthly" | "penalty" | "salary">(
-    "monthly",
-  );
+  const [activeTab, setActiveTab] = useState<RuleTab>("monthly");
   const [rules, setRules] = useState<SimpleRulesDto | null>(null);
   const [rewardRows, setRewardRows] = useState<readonly RewardRow[]>([]);
   const [monthlyRows, setMonthlyRows] = useState<readonly MonthlyLevelRow[]>([]);
@@ -137,66 +212,57 @@ export function SimpleRulesWorkspace({
   const [message, setMessage] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const loadRules = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const response = await fetch("/api/rules/simple", { cache: "no-store" });
-      const payload = (await response.json()) as ApiPayload;
-      if (!response.ok) throw new Error(errorMessage(payload, "Không thể tải quy định."));
-      const data = payload.data as SimpleRulesDto;
-      setRules(data);
+  /** Sau khi lưu một mục chỉ nạp lại mục đó, để không mất phần đang sửa ở mục khác. */
+  const applyRules = useCallback((data: SimpleRulesDto, scope: RuleTab | null) => {
+    if (!scope || scope === "reward") {
       setRewardRows(
         data.reward.tiers.map((tier, index) => ({
           key: `reward-${tier.thresholdAmount}-${index}`,
           ...tier,
         })),
       );
-      setMonthlyRows(
-        data.monthlyLevel.levels.map((level) => ({
-          key: `monthly-${level.code}`,
-          code: level.code,
-          name: level.name,
-          monthlyCoinThreshold: level.monthlyCoinThreshold,
-          attendanceBonus: level.attendanceBonus,
-          achievementBonus: level.achievementBonus,
-          retainLevelBonus: level.retainLevelBonus,
-          jumpLevelBonus: level.jumpLevelBonus,
-        })),
-      );
-      setPenaltyRows(
-        data.penalty.items.map((item) => ({
-          key: `penalty-${item.code}`,
-          ...item,
-        })),
-      );
       setRewardDate(data.reward.effectiveFrom ?? today());
+    }
+    if (!scope || scope === "monthly") {
+      setMonthlyRows(monthlyRowsFrom(data));
       setMonthlyDate(data.monthlyLevel.effectiveFrom ?? today());
       setAttendanceRequiredDays(String(data.monthlyLevel.attendanceRequiredDays));
+    }
+    if (!scope || scope === "penalty") {
+      setPenaltyRows(data.penalty.items.map((item) => ({ key: `penalty-${item.code}`, ...item })));
       setPenaltyDate(data.penalty.effectiveFrom ?? today());
-      setSalaryDate(data.salary.effectiveFrom ?? today());
-      setStandardDaysOff(
-        data.salary.standardDaysOffPerMonth === null
-          ? ""
-          : String(data.salary.standardDaysOffPerMonth),
-      );
-      setProbationSalaryRate(basisPointsToPercent(data.salary.probationSalaryRateBps));
-      setStandardDailyMinutes(
-        data.salary.standardDailyMinutes === null ? "" : String(data.salary.standardDailyMinutes),
-      );
-      setOvertimeMultiplier(
-        data.salary.overtimeMultiplierBps === null
-          ? ""
-          : String(data.salary.overtimeMultiplierBps / 10_000),
-      );
-      setRoundingUnit(data.salary.roundingUnit ?? "");
-      setRoundingMode(data.salary.roundingMode ?? "");
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : "Không thể tải quy định.");
-    } finally {
-      setLoading(false);
+    }
+    if (!scope || scope === "salary") {
+      const salary = salaryFormFrom(data);
+      setSalaryDate(salary.date);
+      setStandardDaysOff(salary.standardDaysOff);
+      setProbationSalaryRate(salary.probationSalaryRate);
+      setStandardDailyMinutes(salary.standardDailyMinutes);
+      setOvertimeMultiplier(salary.overtimeMultiplier);
+      setRoundingUnit(salary.roundingUnit);
+      setRoundingMode(salary.roundingMode);
     }
   }, []);
+
+  const loadRules = useCallback(
+    async (scope: RuleTab | null = null) => {
+      if (!scope) setLoading(true);
+      setError(null);
+      try {
+        const response = await fetch("/api/rules/simple", { cache: "no-store" });
+        const payload = (await response.json()) as ApiPayload;
+        if (!response.ok) throw new Error(errorMessage(payload, "Không thể tải quy định."));
+        const data = payload.data as SimpleRulesDto;
+        setRules(data);
+        applyRules(data, scope);
+      } catch (loadError) {
+        setError(loadError instanceof Error ? loadError.message : "Không thể tải quy định.");
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyRules],
+  );
 
   useEffect(() => {
     const timeoutId = window.setTimeout(() => void loadRules(), 0);
@@ -263,7 +329,7 @@ export function SimpleRulesWorkspace({
       const payload = (await response.json()) as ApiPayload;
       if (!response.ok) throw new Error(errorMessage(payload, "Không thể áp dụng bảng thưởng."));
       setMessage(`Đã lưu bảng thưởng và áp dụng từ ${displayDate(rewardDate)}.`);
-      await loadRules();
+      await loadRules("reward");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Không thể áp dụng bảng thưởng.");
     } finally {
@@ -298,7 +364,7 @@ export function SimpleRulesWorkspace({
       const payload = (await response.json()) as ApiPayload;
       if (!response.ok) throw new Error(errorMessage(payload, "Không thể áp dụng bảng phạt."));
       setMessage(`Đã lưu bảng phạt và áp dụng từ ${displayDate(penaltyDate)}.`);
-      await loadRules();
+      await loadRules("penalty");
     } catch (saveError) {
       setError(saveError instanceof Error ? saveError.message : "Không thể áp dụng bảng phạt.");
     } finally {
@@ -334,7 +400,7 @@ export function SimpleRulesWorkspace({
         throw new Error(errorMessage(payload, "Không thể áp dụng bảng thưởng tháng."));
       }
       setMessage(`Đã lưu bảng thưởng tháng và áp dụng từ ${displayDate(monthlyDate)}.`);
-      await loadRules();
+      await loadRules("monthly");
     } catch (saveError) {
       setError(
         saveError instanceof Error ? saveError.message : "Không thể áp dụng bảng thưởng tháng.",
@@ -380,7 +446,7 @@ export function SimpleRulesWorkspace({
       const payload = (await response.json()) as ApiPayload;
       if (!response.ok) throw new Error(errorMessage(payload, "Không thể áp dụng quy định lương."));
       setMessage(`Đã lưu quy định lương và áp dụng từ ${displayDate(salaryDate)}.`);
-      await loadRules();
+      await loadRules("salary");
     } catch (saveError) {
       setError(
         saveError instanceof Error ? saveError.message : "Không thể áp dụng quy định lương.",
@@ -390,131 +456,187 @@ export function SimpleRulesWorkspace({
     }
   }
 
+  const dirtyTabs = useMemo(() => {
+    const dirty = new Set<RuleTab>();
+    if (!rules || !canEdit) return dirty;
+    const compare = (tab: RuleTab, current: unknown, saved: unknown) => {
+      if (signature(current) !== signature(saved)) dirty.add(tab);
+    };
+    compare(
+      "reward",
+      [rewardDate, rewardRows.map((row) => [row.thresholdAmount, row.rewardAmount])],
+      [
+        rules.reward.effectiveFrom ?? today(),
+        rules.reward.tiers.map((tier) => [tier.thresholdAmount, tier.rewardAmount]),
+      ],
+    );
+    compare(
+      "monthly",
+      [monthlyDate, attendanceRequiredDays, monthlyRows],
+      [
+        rules.monthlyLevel.effectiveFrom ?? today(),
+        String(rules.monthlyLevel.attendanceRequiredDays),
+        monthlyRowsFrom(rules),
+      ],
+    );
+    compare(
+      "penalty",
+      [penaltyDate, penaltyRows.map((row) => ({ ...row, key: "" }))],
+      [
+        rules.penalty.effectiveFrom ?? today(),
+        rules.penalty.items.map((item) => ({ key: "", ...item })),
+      ],
+    );
+    compare(
+      "salary",
+      {
+        date: salaryDate,
+        standardDaysOff,
+        probationSalaryRate,
+        standardDailyMinutes,
+        overtimeMultiplier,
+        roundingUnit,
+        roundingMode,
+      },
+      salaryFormFrom(rules),
+    );
+    return dirty;
+  }, [
+    attendanceRequiredDays,
+    canEdit,
+    monthlyDate,
+    monthlyRows,
+    overtimeMultiplier,
+    penaltyDate,
+    penaltyRows,
+    probationSalaryRate,
+    rewardDate,
+    rewardRows,
+    roundingMode,
+    roundingUnit,
+    rules,
+    salaryDate,
+    standardDailyMinutes,
+    standardDaysOff,
+  ]);
+  useUnsavedChangesGuard(
+    dirtyTabs.size > 0,
+    "Quy định đang sửa chưa được lưu. Rời trang và bỏ các thay đổi?",
+  );
+
+  /** Thanh lưu của mục đang mở: ngày áp dụng, bỏ thay đổi và lưu. */
+  function saveBar(input: {
+    dateLabel: string;
+    date: string;
+    onDate: (value: string) => void;
+    hint: string;
+    invalid: boolean;
+    onSave: () => Promise<void>;
+    saveLabel: string;
+    empty: boolean;
+  }) {
+    const dirty = dirtyTabs.has(activeTab);
+    return (
+      <SaveBar dirty={dirty} status={dirty ? `Chưa lưu. ${input.hint}` : input.hint}>
+        <label className="grid gap-1 text-[0.8125rem] text-slate-600 max-sm:w-full">
+          Áp dụng từ ngày
+          <input
+            aria-label={input.dateLabel}
+            className="h-11"
+            onChange={(event) => input.onDate(event.target.value)}
+            type="date"
+            value={input.date}
+          />
+        </label>
+        {dirty && rules ? (
+          <Button
+            className="min-h-11"
+            disabled={saving}
+            onClick={() => applyRules(rules, activeTab)}
+            type="button"
+            variant="secondary"
+          >
+            Bỏ thay đổi
+          </Button>
+        ) : null}
+        <Button
+          className="min-h-11"
+          disabled={saving || input.invalid || (!dirty && !input.empty)}
+          onClick={() => void input.onSave()}
+          type="button"
+        >
+          {saving ? "Đang lưu…" : input.saveLabel}
+        </Button>
+      </SaveBar>
+    );
+  }
+
   if (loading) {
     return (
-      <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-8 text-center text-slate-500">
-        Đang tải quy định…
+      <section className="min-w-0">
+        <PageToolbar title="Thưởng, phạt & lương" />
+        <p className="mt-6 text-[0.9375rem] text-slate-600">Đang tải quy định…</p>
       </section>
     );
   }
 
   if (!rules) {
     return (
-      <section className="mt-8 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-800">
-        {error ?? "Không thể tải quy định."}
-        <button className="ml-2 underline" onClick={() => void loadRules()} type="button">
-          Thử lại
-        </button>
+      <section className="min-w-0">
+        <PageToolbar title="Thưởng, phạt & lương" />
+        <ErrorNote>
+          {error ?? "Không thể tải quy định."}
+          <button className="ml-2 underline" onClick={() => void loadRules()} type="button">
+            Thử lại
+          </button>
+        </ErrorNote>
       </section>
     );
   }
 
   return (
-    <section className="mt-8 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-      <div className="border-b border-slate-200 bg-slate-50 px-5 pt-5">
-        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="break-words text-xl font-semibold text-slate-950 [overflow-wrap:anywhere]">
-              Thiết lập quy định
-            </h2>
-            <p className="mt-1 break-words text-sm text-slate-600 [overflow-wrap:anywhere]">
-              {canEdit
-                ? "Chỉnh trực tiếp rồi bấm Lưu & áp dụng. Xu và tiền VND được hiển thị riêng."
-                : "Các quy định hiện hành phục vụ vận hành. Tài khoản của bạn chỉ có quyền xem."}
-            </p>
-          </div>
-          {!canEdit ? (
-            <span className="rounded-full bg-slate-200 px-3 py-1 text-xs font-semibold text-slate-700">
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          canEdit ? null : (
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-[0.8125rem] font-semibold text-slate-600">
               Chỉ xem
             </span>
-          ) : null}
-        </div>
-        <div className="mt-5 grid min-w-0 grid-cols-2 gap-1 sm:flex sm:flex-wrap">
-          <button
-            className={`min-w-0 whitespace-normal break-words rounded-t-xl px-3 py-3 text-sm font-semibold [overflow-wrap:anywhere] sm:px-5 ${
-              activeTab === "salary"
-                ? "bg-white text-emerald-700 shadow-[0_-1px_0_0_#e2e8f0,1px_0_0_0_#e2e8f0,-1px_0_0_0_#e2e8f0]"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-            onClick={() => {
-              setActiveTab("salary");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Quy định lương
-          </button>
-          <button
-            className={`min-w-0 whitespace-normal break-words rounded-t-xl px-3 py-3 text-sm font-semibold [overflow-wrap:anywhere] sm:px-5 ${
-              activeTab === "reward"
-                ? "bg-white text-sky-700 shadow-[0_-1px_0_0_#e2e8f0,1px_0_0_0_#e2e8f0,-1px_0_0_0_#e2e8f0]"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-            onClick={() => {
-              setActiveTab("reward");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Thưởng theo xu
-          </button>
-          <button
-            className={`min-w-0 whitespace-normal break-words rounded-t-xl px-3 py-3 text-sm font-semibold [overflow-wrap:anywhere] sm:px-5 ${
-              activeTab === "monthly"
-                ? "bg-white text-violet-700 shadow-[0_-1px_0_0_#e2e8f0,1px_0_0_0_#e2e8f0,-1px_0_0_0_#e2e8f0]"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-            onClick={() => {
-              setActiveTab("monthly");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Thưởng tháng & cấp bậc
-          </button>
-          <button
-            className={`min-w-0 whitespace-normal break-words rounded-t-xl px-3 py-3 text-sm font-semibold [overflow-wrap:anywhere] sm:px-5 ${
-              activeTab === "penalty"
-                ? "bg-white text-rose-700 shadow-[0_-1px_0_0_#e2e8f0,1px_0_0_0_#e2e8f0,-1px_0_0_0_#e2e8f0]"
-                : "text-slate-600 hover:bg-slate-100"
-            }`}
-            onClick={() => {
-              setActiveTab("penalty");
-              setError(null);
-              setMessage(null);
-            }}
-            type="button"
-          >
-            Phạt vi phạm
-          </button>
-        </div>
-      </div>
+          )
+        }
+        title="Thưởng, phạt & lương"
+      />
+      <TabBar
+        active={activeTab}
+        label="Chọn nhóm quy định"
+        onChange={(tab) => {
+          setActiveTab(tab);
+          setError(null);
+          setMessage(null);
+        }}
+        options={ruleTabs.map((tab) =>
+          dirtyTabs.has(tab.id) ? { ...tab, label: `${tab.label} (chưa lưu)` } : tab,
+        )}
+      />
 
       {message ? (
-        <div className="break-words border-b border-emerald-200 bg-emerald-50 px-5 py-3 text-sm font-medium text-emerald-800 [overflow-wrap:anywhere]">
+        <p
+          className="mt-4 break-words rounded-lg bg-brand-50 p-3 text-sm font-medium text-brand-800 [overflow-wrap:anywhere]"
+          role="status"
+        >
           {message}
-        </div>
+        </p>
       ) : null}
-      {error ? (
-        <div className="break-words border-b border-rose-200 bg-rose-50 px-5 py-3 text-sm font-medium text-rose-800 [overflow-wrap:anywhere]">
-          {error}
-        </div>
-      ) : null}
+      {error ? <ErrorNote>{error}</ErrorNote> : null}
 
       {activeTab === "reward" ? (
-        <div className="p-5">
+        <div className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-slate-600">
-              <span className="font-semibold text-slate-900">
-                {statusText[rules.reward.status]}
-              </span>
-              {rules.reward.effectiveFrom
-                ? ` · từ ${displayDate(rules.reward.effectiveFrom)}`
-                : " · nhập mốc đầu tiên để bắt đầu"}
-            </div>
+            <RuleStatus
+              effectiveFrom={rules.reward.effectiveFrom}
+              emptyHint="Nhập mốc đầu tiên để bắt đầu."
+              status={rules.reward.status}
+            />
             {canEdit ? (
               <Button
                 onClick={() => {
@@ -535,28 +657,31 @@ export function SimpleRulesWorkspace({
                   ]);
                 }}
                 type="button"
-                variant="outline-sky"
+                variant="secondary"
               >
-                + Thêm mốc thưởng
+                Thêm mốc thưởng
               </Button>
             ) : null}
           </div>
 
-          <div className="mt-4 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="min-w-[680px] text-sm">
-              <thead className="bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500">
+          <div className="mt-3 max-w-3xl overflow-x-auto">
+            <table className="attendance-table min-w-[32rem] text-[0.9375rem]">
+              <thead>
                 <tr>
-                  <th className="w-16 p-3 text-center">STT</th>
-                  <th className="p-3">Đạt từ số xu</th>
-                  <th className="p-3">Thưởng</th>
-                  <th className="p-3">Kết quả</th>
-                  {canEdit ? <th className="w-24 p-3 text-right">Xóa</th> : null}
+                  <th className="w-12 text-center">STT</th>
+                  <th className="text-left">Đạt từ (xu)</th>
+                  <th className="text-left">Thưởng mỗi ngày (đ)</th>
+                  {canEdit ? (
+                    <th className="w-20 text-right">
+                      <span className="sr-only">Xóa</span>
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
                 {rewardRows.length === 0 ? (
                   <tr>
-                    <td className="p-8 text-center text-slate-500" colSpan={canEdit ? 5 : 4}>
+                    <td className="!py-6 text-center text-slate-500" colSpan={canEdit ? 4 : 3}>
                       {canEdit
                         ? "Chưa có mốc thưởng. Bấm “Thêm mốc thưởng” để nhập."
                         : "Chưa có mốc thưởng đang áp dụng."}
@@ -564,49 +689,30 @@ export function SimpleRulesWorkspace({
                   </tr>
                 ) : (
                   rewardRows.map((row, index) => (
-                    <tr className="border-t border-slate-200" key={row.key}>
-                      <td className="p-3 text-center text-slate-500">{index + 1}</td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-2">
-                          <input
-                            aria-label={`Mốc xu ${index + 1}`}
-                            className="w-40"
-                            disabled={!canEdit}
-                            inputMode="numeric"
-                            min="0"
-                            onChange={(event) =>
-                              updateReward(row.key, { thresholdAmount: event.target.value })
-                            }
-                            step="1"
-                            type="number"
-                            value={row.thresholdAmount}
-                          />
-                          <span className="text-slate-500">xu</span>
-                        </div>
+                    <tr key={row.key}>
+                      <td className="text-center text-slate-500">{index + 1}</td>
+                      <td>
+                        <IntegerInput
+                          aria-label={`Mốc xu ${index + 1}`}
+                          disabled={!canEdit}
+                          onValueChange={(nextValue) =>
+                            updateReward(row.key, { thresholdAmount: nextValue })
+                          }
+                          value={row.thresholdAmount}
+                        />
                       </td>
-                      <td className="p-3">
-                        <div className="flex items-center gap-2">
-                          <input
-                            aria-label={`Tiền thưởng ${index + 1}`}
-                            className="w-44"
-                            disabled={!canEdit}
-                            inputMode="numeric"
-                            min="0"
-                            onChange={(event) =>
-                              updateReward(row.key, { rewardAmount: event.target.value })
-                            }
-                            step="1000"
-                            type="number"
-                            value={row.rewardAmount}
-                          />
-                          <span className="text-slate-500">đ</span>
-                        </div>
-                      </td>
-                      <td className="p-3 font-medium text-emerald-700">
-                        {formatAmount(row.rewardAmount)}đ/ngày
+                      <td>
+                        <IntegerInput
+                          aria-label={`Tiền thưởng ${index + 1}`}
+                          disabled={!canEdit}
+                          onValueChange={(nextValue) =>
+                            updateReward(row.key, { rewardAmount: nextValue })
+                          }
+                          value={row.rewardAmount}
+                        />
                       </td>
                       {canEdit ? (
-                        <td className="p-3 text-right">
+                        <td className="text-right">
                           <button
                             aria-label={`Xóa mốc ${index + 1}`}
                             className="text-rose-700 underline underline-offset-4"
@@ -635,42 +741,27 @@ export function SimpleRulesWorkspace({
             </p>
           ) : null}
 
-          {canEdit ? (
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 rounded-xl bg-sky-50 p-4">
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Áp dụng từ ngày
-                <input
-                  aria-label="Ngày áp dụng thưởng"
-                  onChange={(event) => setRewardDate(event.target.value)}
-                  type="date"
-                  value={rewardDate}
-                />
-                <span className="text-xs font-normal text-slate-500">
-                  Có thể chọn ngày trong quá khứ. Lưu mới sẽ thay thế ngày áp dụng và quy định hiện
-                  tại.
-                </span>
-              </label>
-              <Button
-                disabled={saving || rewardRows.length === 0}
-                onClick={() => void applyRewardRules()}
-                type="button"
-              >
-                {saving ? "Đang lưu…" : "Lưu & áp dụng bảng thưởng"}
-              </Button>
-            </div>
-          ) : null}
+          {canEdit
+            ? saveBar({
+                dateLabel: "Ngày áp dụng thưởng",
+                date: rewardDate,
+                onDate: setRewardDate,
+                hint: "Có thể chọn ngày đã qua. Bản lưu mới thay cho quy định hiện tại.",
+                invalid: rewardRows.length === 0,
+                onSave: applyRewardRules,
+                saveLabel: "Lưu & áp dụng bảng thưởng",
+                empty: rules.reward.status === "EMPTY",
+              })
+            : null}
         </div>
       ) : activeTab === "monthly" ? (
-        <div className="p-5">
+        <div className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-slate-600">
-              <span className="font-semibold text-slate-900">
-                {statusText[rules.monthlyLevel.status]}
-              </span>
-              {rules.monthlyLevel.effectiveFrom
-                ? ` · từ ${displayDate(rules.monthlyLevel.effectiveFrom)}`
-                : " · thêm bậc đầu tiên để bắt đầu"}
-            </div>
+            <RuleStatus
+              effectiveFrom={rules.monthlyLevel.effectiveFrom}
+              emptyHint="Thêm bậc đầu tiên để bắt đầu."
+              status={rules.monthlyLevel.status}
+            />
             {canEdit ? (
               <Button
                 onClick={() =>
@@ -688,54 +779,60 @@ export function SimpleRulesWorkspace({
                   ])
                 }
                 type="button"
-                variant="outline-violet"
+                variant="secondary"
               >
-                + Thêm bậc
+                Thêm bậc
               </Button>
             ) : null}
           </div>
 
-          <div className="mt-4 rounded-xl border border-violet-200 bg-violet-50 p-4">
-            <label className="grid max-w-sm gap-1 text-sm font-semibold text-slate-800">
+          <div className="mt-4">
+            <label className="grid max-w-lg gap-1 text-[0.9375rem]">
               Số ngày làm việc để nhận thưởng chuyên cần
               <div className="flex items-center gap-2">
-                <input
-                  aria-label="Số ngày làm việc để nhận chuyên cần"
-                  className="w-28"
-                  disabled={!canEdit}
-                  max="31"
-                  min="1"
-                  onChange={(event) => setAttendanceRequiredDays(event.target.value)}
-                  step="1"
-                  type="number"
-                  value={attendanceRequiredDays}
-                />
+                <div className="w-24">
+                  <input
+                    aria-label="Số ngày làm việc để nhận chuyên cần"
+                    className="w-full"
+                    disabled={!canEdit}
+                    max="31"
+                    min="1"
+                    onChange={(event) => setAttendanceRequiredDays(event.target.value)}
+                    step="1"
+                    type="number"
+                    value={attendanceRequiredDays}
+                  />
+                </div>
                 <span>ngày trở lên</span>
               </div>
-              <span className="text-xs font-normal text-slate-600">
+              <span className="text-sm text-slate-500">
                 Đếm ngày Có mặt có số công lớn hơn 0; ngày 0,5 công vẫn tính là một ngày.
               </span>
             </label>
           </div>
 
-          <div className="mt-4 max-h-[58vh] overflow-auto rounded-xl border border-slate-200">
-            <table className="min-w-[1540px] text-sm">
-              <thead className="sticky top-0 z-20 bg-slate-100 text-left text-xs uppercase tracking-wide text-slate-600">
+          <div className="mt-4 overflow-x-auto">
+            <table className="attendance-table min-w-[66rem] table-fixed text-[0.9375rem]">
+              <thead>
                 <tr>
-                  <th className="w-16 p-3 text-center">STT</th>
-                  <th className="p-3">Tên bậc</th>
-                  <th className="p-3">Mốc xu tháng</th>
-                  <th className="p-3">Thưởng chuyên cần</th>
-                  <th className="p-3">Thưởng thành tựu</th>
-                  <th className="p-3">Thưởng duy trì bậc</th>
-                  <th className="p-3">Thưởng nhảy bậc</th>
-                  {canEdit ? <th className="w-40 p-3 text-right">Thao tác</th> : null}
+                  <th className="w-12 text-center">Bậc</th>
+                  <th className="w-44 text-left">Tên bậc</th>
+                  {monthlyColumns.map(([field, label, unit]) => (
+                    <th className="text-right" key={field}>
+                      {label} ({unit})
+                    </th>
+                  ))}
+                  {canEdit ? (
+                    <th className="w-36">
+                      <span className="sr-only">Thao tác</span>
+                    </th>
+                  ) : null}
                 </tr>
               </thead>
               <tbody>
                 {monthlyRows.length === 0 ? (
                   <tr>
-                    <td className="p-8 text-center text-slate-500" colSpan={canEdit ? 8 : 7}>
+                    <td className="!py-6 text-center text-slate-500" colSpan={canEdit ? 8 : 7}>
                       {canEdit
                         ? "Chưa có bậc. Bấm “Thêm bậc” để nhập bảng thưởng tháng."
                         : "Chưa có bậc thưởng tháng đang áp dụng."}
@@ -743,12 +840,11 @@ export function SimpleRulesWorkspace({
                   </tr>
                 ) : (
                   monthlyRows.map((row, index) => (
-                    <tr className="border-t border-slate-200" key={row.key}>
-                      <td className="p-3 text-center font-semibold text-slate-500">{index + 1}</td>
-                      <td className="p-2">
+                    <tr key={row.key}>
+                      <td className="text-center font-semibold text-slate-500">{index + 1}</td>
+                      <td>
                         <input
                           aria-label={`Tên bậc ${index + 1}`}
-                          className="w-48"
                           disabled={!canEdit}
                           onChange={(event) =>
                             updateMonthlyLevel(row.key, { name: event.target.value })
@@ -757,40 +853,25 @@ export function SimpleRulesWorkspace({
                           value={row.name}
                         />
                       </td>
-                      {(
-                        [
-                          ["monthlyCoinThreshold", "xu"],
-                          ["attendanceBonus", "đ"],
-                          ["achievementBonus", "đ"],
-                          ["retainLevelBonus", "đ"],
-                          ["jumpLevelBonus", "đ"],
-                        ] as const
-                      ).map(([field, unit]) => (
-                        <td className="p-2" key={field}>
-                          <div className="flex items-center gap-2">
-                            <input
-                              aria-label={`${field} bậc ${index + 1}`}
-                              className="w-36"
-                              disabled={!canEdit}
-                              inputMode="numeric"
-                              min="0"
-                              onChange={(event) =>
-                                updateMonthlyLevel(row.key, { [field]: event.target.value })
-                              }
-                              step={unit === "xu" ? "1" : "1000"}
-                              type="number"
-                              value={row[field]}
-                            />
-                            <span className="text-slate-500">{unit}</span>
-                          </div>
+                      {monthlyColumns.map(([field, label]) => (
+                        <td key={field}>
+                          <IntegerInput
+                            aria-label={`${label} bậc ${index + 1}`}
+                            className="text-right"
+                            disabled={!canEdit}
+                            onValueChange={(nextValue) =>
+                              updateMonthlyLevel(row.key, { [field]: nextValue })
+                            }
+                            value={row[field]}
+                          />
                         </td>
                       ))}
                       {canEdit ? (
-                        <td className="p-2 text-right">
-                          <div className="flex justify-end gap-2">
+                        <td className="text-right">
+                          <div className="flex items-center justify-end gap-2">
                             <button
                               aria-label={`Đưa bậc ${index + 1} lên`}
-                              className="rounded border border-slate-300 px-2 py-1 disabled:opacity-30"
+                              className="size-9 rounded border border-slate-300 disabled:opacity-30"
                               disabled={index === 0}
                               onClick={() => moveMonthlyLevel(index, -1)}
                               type="button"
@@ -799,7 +880,7 @@ export function SimpleRulesWorkspace({
                             </button>
                             <button
                               aria-label={`Đưa bậc ${index + 1} xuống`}
-                              className="rounded border border-slate-300 px-2 py-1 disabled:opacity-30"
+                              className="size-9 rounded border border-slate-300 disabled:opacity-30"
                               disabled={index === monthlyRows.length - 1}
                               onClick={() => moveMonthlyLevel(index, 1)}
                               type="button"
@@ -828,56 +909,40 @@ export function SimpleRulesWorkspace({
             </table>
           </div>
 
-          <div className="mt-3 rounded-lg bg-slate-50 p-3 text-sm text-slate-600">
+          <div className="mt-3 text-sm text-slate-600">
             Bậc tháng là mốc xu cao nhất nhân viên đạt. Giữ bậc chỉ nhận thưởng duy trì; tăng bậc
             chỉ nhận thưởng nhảy bậc.
           </div>
 
-          {canEdit ? (
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 rounded-xl bg-violet-50 p-4">
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Áp dụng từ ngày
-                <input
-                  aria-label="Ngày áp dụng thưởng tháng"
-                  onChange={(event) => setMonthlyDate(event.target.value)}
-                  type="date"
-                  value={monthlyDate}
-                />
-                <span className="text-xs font-normal text-slate-500">
-                  Có thể chọn ngày trong quá khứ. Phiếu lương đã gửi vẫn giữ snapshot cũ.
-                </span>
-              </label>
-              <Button
-                disabled={
-                  saving ||
+          {canEdit
+            ? saveBar({
+                dateLabel: "Ngày áp dụng thưởng tháng",
+                date: monthlyDate,
+                onDate: setMonthlyDate,
+                hint: "Có thể chọn ngày đã qua. Phiếu lương đã gửi giữ nguyên số cũ.",
+                invalid:
                   monthlyRows.length === 0 ||
                   attendanceRequiredDays === "" ||
                   Number(attendanceRequiredDays) < 1 ||
-                  Number(attendanceRequiredDays) > 31
-                }
-                onClick={() => void applyMonthlyLevelRules()}
-                type="button"
-              >
-                {saving ? "Đang lưu…" : "Lưu & áp dụng thưởng tháng"}
-              </Button>
-            </div>
-          ) : null}
+                  Number(attendanceRequiredDays) > 31,
+                onSave: applyMonthlyLevelRules,
+                saveLabel: "Lưu & áp dụng thưởng tháng",
+                empty: rules.monthlyLevel.status === "EMPTY",
+              })
+            : null}
         </div>
       ) : activeTab === "salary" ? (
-        <div className="p-5">
+        <div className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-slate-600">
-              <span className="font-semibold text-slate-900">
-                {statusText[rules.salary.status]}
-              </span>
-              {rules.salary.effectiveFrom
-                ? ` · từ ${displayDate(rules.salary.effectiveFrom)}`
-                : " · cần lưu trước khi tính Payroll"}
-            </div>
+            <RuleStatus
+              effectiveFrom={rules.salary.effectiveFrom}
+              emptyHint="Cần lưu trước khi tính lương."
+              status={rules.salary.status}
+            />
           </div>
 
-          <div className="mt-4 grid gap-4 rounded-xl border border-slate-200 bg-slate-50 p-5 md:grid-cols-2 xl:grid-cols-5">
-            <label className="grid gap-1 text-sm font-medium">
+          <div className="mt-5 grid max-w-5xl gap-x-6 gap-y-5 sm:grid-cols-2 lg:grid-cols-3">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Số ngày nghỉ chuẩn/tháng
               <input
                 aria-label="Số ngày nghỉ chuẩn mỗi tháng"
@@ -889,11 +954,11 @@ export function SimpleRulesWorkspace({
                 type="number"
                 value={standardDaysOff}
               />
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-sm text-slate-500">
                 Ngày công chuẩn = số ngày của tháng − số ngày nghỉ.
               </span>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Tỷ lệ lương thử việc
               <div className="flex items-center gap-2">
                 <input
@@ -908,11 +973,11 @@ export function SimpleRulesWorkspace({
                 />
                 <span className="text-slate-500">%</span>
               </div>
-              <span className="text-xs font-normal text-slate-500">
+              <span className="text-sm text-slate-500">
                 Áp dụng cho công trước ngày lên chính thức.
               </span>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Thời gian chuẩn/ngày
               <div className="flex items-center gap-2">
                 <input
@@ -929,7 +994,7 @@ export function SimpleRulesWorkspace({
                 <span className="text-slate-500">phút</span>
               </div>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Hệ số tăng ca
               <div className="flex items-center gap-2">
                 <input
@@ -944,7 +1009,7 @@ export function SimpleRulesWorkspace({
                 <span className="text-slate-500">lần</span>
               </div>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Làm tròn đến
               <select
                 disabled={!canEdit}
@@ -964,7 +1029,7 @@ export function SimpleRulesWorkspace({
                 <option value="1000">1.000 đồng</option>
               </select>
             </label>
-            <label className="grid gap-1 text-sm font-medium">
+            <label className="grid content-start gap-1 text-[0.9375rem]">
               Cách làm tròn
               <select
                 disabled={!canEdit}
@@ -980,56 +1045,40 @@ export function SimpleRulesWorkspace({
             </label>
           </div>
 
-          <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-900">
+          <div className="mt-6 max-w-5xl text-sm leading-6 text-slate-600">
             <strong>Công thức:</strong> lương theo công = lương cơ bản ÷ công chuẩn × công thực tế.
             Công vượt chuẩn vẫn được tính thêm nên lương theo công có thể lớn hơn lương cơ bản. Công
             trước ngày chính thức dùng tỷ lệ thử việc; công từ ngày chính thức dùng 100%. Thưởng,
             phạt và tăng ca không bị nhân tỷ lệ thử việc.
           </div>
 
-          {canEdit ? (
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 rounded-xl bg-emerald-50 p-4">
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Áp dụng từ ngày
-                <input
-                  aria-label="Ngày áp dụng quy định lương"
-                  onChange={(event) => setSalaryDate(event.target.value)}
-                  type="date"
-                  value={salaryDate}
-                />
-                <span className="text-xs font-normal text-slate-500">
-                  Có thể chọn ngày trong quá khứ. Kỳ lương dùng rule hiệu lực của tháng đó.
-                </span>
-              </label>
-              <Button
-                disabled={
-                  saving ||
+          {canEdit
+            ? saveBar({
+                dateLabel: "Ngày áp dụng quy định lương",
+                date: salaryDate,
+                onDate: setSalaryDate,
+                hint: "Có thể chọn ngày đã qua. Mỗi tháng lương dùng quy định của tháng đó.",
+                invalid:
                   standardDaysOff === "" ||
                   percentToBasisPoints(probationSalaryRate) === null ||
                   standardDailyMinutes === "" ||
                   overtimeMultiplier === "" ||
                   roundingUnit === "" ||
-                  roundingMode === ""
-                }
-                onClick={() => void applySalaryRules()}
-                type="button"
-              >
-                {saving ? "Đang lưu…" : "Lưu & áp dụng quy định lương"}
-              </Button>
-            </div>
-          ) : null}
+                  roundingMode === "",
+                onSave: applySalaryRules,
+                saveLabel: "Lưu & áp dụng quy định lương",
+                empty: rules.salary.status === "EMPTY",
+              })
+            : null}
         </div>
       ) : (
-        <div className="p-5">
+        <div className="mt-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="text-sm text-slate-600">
-              <span className="font-semibold text-slate-900">
-                {statusText[rules.penalty.status]}
-              </span>
-              {rules.penalty.effectiveFrom
-                ? ` · từ ${displayDate(rules.penalty.effectiveFrom)}`
-                : " · thêm loại lỗi đầu tiên để bắt đầu"}
-            </div>
+            <RuleStatus
+              effectiveFrom={rules.penalty.effectiveFrom}
+              emptyHint="Thêm loại lỗi đầu tiên để bắt đầu."
+              status={rules.penalty.status}
+            />
             {canEdit ? (
               <Button
                 onClick={() =>
@@ -1049,28 +1098,28 @@ export function SimpleRulesWorkspace({
                   ])
                 }
                 type="button"
-                variant="outline-danger"
+                variant="secondary"
               >
-                + Thêm loại lỗi
+                Thêm loại lỗi
               </Button>
             ) : null}
           </div>
 
-          <div className="mt-4 grid gap-4">
+          <div className="mt-4 border-t-2 border-brand-700">
             {penaltyRows.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-slate-300 p-8 text-center text-sm text-slate-500">
+              <div className="py-6 text-[0.9375rem] text-slate-500">
                 {canEdit
                   ? "Chưa có loại lỗi. Bấm “Thêm loại lỗi” để nhập."
                   : "Chưa có loại lỗi đang áp dụng."}
               </div>
             ) : (
               penaltyRows.map((row, index) => (
-                <article className="rounded-xl border border-slate-200 p-4" key={row.key}>
+                <article className="border-b border-slate-200 py-5" key={row.key}>
                   <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="flex min-w-0 flex-1 items-center gap-3">
+                    <div className="flex min-w-0 max-w-2xl flex-1 items-end gap-3">
                       <input
                         aria-label={`Màu lỗi ${index + 1}`}
-                        className="h-10 w-12 cursor-pointer p-1"
+                        className="h-11 w-12 cursor-pointer p-1"
                         disabled={!canEdit}
                         onChange={(event) =>
                           updatePenalty(row.key, { displayColor: event.target.value })
@@ -1078,7 +1127,7 @@ export function SimpleRulesWorkspace({
                         type="color"
                         value={row.displayColor}
                       />
-                      <label className="grid min-w-64 flex-1 gap-1 text-sm font-medium">
+                      <label className="grid min-w-0 flex-1 gap-1 text-sm">
                         Tên loại lỗi
                         <input
                           aria-label={`Tên lỗi ${index + 1}`}
@@ -1105,11 +1154,11 @@ export function SimpleRulesWorkspace({
                     ) : null}
                   </div>
 
-                  <label className="mt-3 grid gap-1 text-sm font-medium">
+                  <label className="mt-3 grid gap-1 text-sm">
                     Nội dung / mô tả
                     <textarea
                       aria-label={`Nội dung lỗi ${index + 1}`}
-                      className="min-h-20"
+                      rows={2}
                       disabled={!canEdit}
                       onChange={(event) =>
                         updatePenalty(row.key, { description: event.target.value })
@@ -1120,7 +1169,7 @@ export function SimpleRulesWorkspace({
                   </label>
 
                   <div className="mt-3 grid gap-3 md:grid-cols-4">
-                    <label className="grid gap-1 text-sm font-medium">
+                    <label className="grid gap-1 text-sm">
                       Số lần nhắc miễn phạt
                       <input
                         aria-label={`Số lần nhắc ${index + 1}`}
@@ -1136,22 +1185,18 @@ export function SimpleRulesWorkspace({
                         value={row.reminderCount}
                       />
                     </label>
-                    <label className="grid gap-1 text-sm font-medium">
+                    <label className="grid gap-1 text-sm">
                       Tiền phạt mỗi lần
-                      <input
+                      <IntegerInput
                         aria-label={`Tiền phạt ${index + 1}`}
                         disabled={!canEdit}
-                        inputMode="numeric"
-                        min="0"
-                        onChange={(event) =>
-                          updatePenalty(row.key, { defaultAmount: event.target.value })
+                        onValueChange={(nextValue) =>
+                          updatePenalty(row.key, { defaultAmount: nextValue })
                         }
-                        step="1000"
-                        type="number"
                         value={row.defaultAmount}
                       />
                     </label>
-                    <label className="grid gap-1 text-sm font-medium">
+                    <label className="grid gap-1 text-sm">
                       Đếm số lần
                       <select
                         aria-label={`Chu kỳ đếm ${index + 1}`}
@@ -1167,7 +1212,7 @@ export function SimpleRulesWorkspace({
                         <option value="LIFETIME">Cộng dồn toàn thời gian</option>
                       </select>
                     </label>
-                    <label className="flex items-center gap-2 self-end rounded-lg bg-slate-50 p-3 text-sm font-medium">
+                    <label className="flex items-center gap-2 self-end py-2.5 text-sm">
                       <input
                         checked={row.isActive}
                         disabled={!canEdit}
@@ -1180,9 +1225,9 @@ export function SimpleRulesWorkspace({
                     </label>
                   </div>
 
-                  <div className="mt-3 rounded-xl border border-sky-200 bg-sky-50 p-3">
+                  <div className="mt-3">
                     <div className="grid gap-3 lg:grid-cols-4">
-                      <label className="grid gap-1 text-sm font-medium">
+                      <label className="grid gap-1 text-sm">
                         Cách ghi nhận lỗi
                         <select
                           aria-label={`Cách ghi nhận lỗi ${index + 1}`}
@@ -1213,7 +1258,7 @@ export function SimpleRulesWorkspace({
                           value={row.automaticCondition.type}
                         >
                           <option value="MANUAL">Ghi thủ công</option>
-                          <option value="CHECK_IN_LATE">Tự động khi check-in muộn</option>
+                          <option value="CHECK_IN_LATE">Tự động khi vào muộn</option>
                           <option value="LIVE_DURATION_SHORT">
                             Tự động khi thiếu thời lượng Live
                           </option>
@@ -1221,7 +1266,7 @@ export function SimpleRulesWorkspace({
                       </label>
 
                       {row.automaticCondition.type !== "MANUAL" ? (
-                        <label className="grid gap-1 text-sm font-medium">
+                        <label className="grid gap-1 text-sm">
                           Nguồn giờ chuẩn
                           <select
                             aria-label={`Nguồn giờ chuẩn lỗi ${index + 1}`}
@@ -1238,20 +1283,17 @@ export function SimpleRulesWorkspace({
                                 },
                               });
                             }}
-                            value={
-                              row.automaticCondition.thresholdSource ?? "RULE_FIXED"
-                            }
+                            value={row.automaticCondition.thresholdSource ?? "RULE_FIXED"}
                           >
                             <option value="STAFF_SHIFT">Ca của từng nhân viên</option>
-                            <option value="RULE_FIXED">Giờ cố định trong rule</option>
+                            <option value="RULE_FIXED">Giờ cố định cho mọi người</option>
                           </select>
                         </label>
                       ) : null}
 
                       {row.automaticCondition.type === "CHECK_IN_LATE" &&
-                      (row.automaticCondition.thresholdSource ?? "RULE_FIXED") ===
-                        "RULE_FIXED" ? (
-                        <label className="grid gap-1 text-sm font-medium">
+                      (row.automaticCondition.thresholdSource ?? "RULE_FIXED") === "RULE_FIXED" ? (
+                        <label className="grid gap-1 text-sm">
                           Giờ bắt đầu ca
                           <input
                             aria-label={`Giờ bắt đầu ca ${index + 1}`}
@@ -1277,9 +1319,8 @@ export function SimpleRulesWorkspace({
                       ) : null}
 
                       {row.automaticCondition.type === "LIVE_DURATION_SHORT" &&
-                      (row.automaticCondition.thresholdSource ?? "RULE_FIXED") ===
-                        "RULE_FIXED" ? (
-                        <label className="grid gap-1 text-sm font-medium">
+                      (row.automaticCondition.thresholdSource ?? "RULE_FIXED") === "RULE_FIXED" ? (
+                        <label className="grid gap-1 text-sm">
                           Thời lượng Live tiêu chuẩn
                           <input
                             aria-label={`Thời lượng Live tiêu chuẩn ${index + 1}`}
@@ -1308,7 +1349,7 @@ export function SimpleRulesWorkspace({
 
                       {row.automaticCondition.type !== "MANUAL" ? (
                         <>
-                          <label className="grid gap-1 text-sm font-medium">
+                          <label className="grid gap-1 text-sm">
                             Số phút du di
                             <input
                               aria-label={`Số phút du di ${index + 1}`}
@@ -1336,7 +1377,7 @@ export function SimpleRulesWorkspace({
                               value={row.automaticCondition.graceMinutes}
                             />
                           </label>
-                          <label className="grid gap-1 text-sm font-medium">
+                          <label className="grid gap-1 text-sm">
                             Cơ sở áp dụng
                             <select
                               aria-label={`Cơ sở áp dụng lỗi ${index + 1}`}
@@ -1367,14 +1408,13 @@ export function SimpleRulesWorkspace({
                     </div>
 
                     {row.automaticCondition.type === "CHECK_IN_LATE" ? (
-                      <p className="mt-3 break-words text-sm text-sky-900 [overflow-wrap:anywhere]">
-                        {(row.automaticCondition.thresholdSource ?? "RULE_FIXED") ===
-                        "STAFF_SHIFT"
+                      <p className="mt-3 break-words text-sm text-slate-600 [overflow-wrap:anywhere]">
+                        {(row.automaticCondition.thresholdSource ?? "RULE_FIXED") === "STAFF_SHIFT"
                           ? "Giờ bắt đầu lấy từ ca hiệu lực của từng nhân viên"
                           : `Ca bắt đầu ${minutesToTime(
                               row.automaticCondition.scheduledStartMinutes ?? 9 * 60,
                             )}`}
-                        , du di {row.automaticCondition.graceMinutes} phút. Check-in đến{" "}
+                        , du di {row.automaticCondition.graceMinutes} phút. Vào đến{" "}
                         {(row.automaticCondition.thresholdSource ?? "RULE_FIXED") ===
                         "RULE_FIXED" ? (
                           <strong>
@@ -1389,16 +1429,14 @@ export function SimpleRulesWorkspace({
                         không bị phạt; sau mốc này sẽ tự động tính lỗi.
                       </p>
                     ) : row.automaticCondition.type === "LIVE_DURATION_SHORT" ? (
-                      <p className="mt-3 break-words text-sm text-sky-900 [overflow-wrap:anywhere]">
+                      <p className="mt-3 break-words text-sm text-slate-600 [overflow-wrap:anywhere]">
                         Yêu cầu Live{" "}
                         {(row.automaticCondition.thresholdSource ?? "RULE_FIXED") ===
                         "STAFF_SHIFT" ? (
                           "lấy từ ca hiệu lực của từng nhân viên"
                         ) : (
                           <strong>
-                            {minutesToTime(
-                              row.automaticCondition.requiredLiveMinutes ?? 6 * 60,
-                            )}
+                            {minutesToTime(row.automaticCondition.requiredLiveMinutes ?? 6 * 60)}
                           </strong>
                         )}
                         , du di {row.automaticCondition.graceMinutes} phút. Live từ{" "}
@@ -1425,46 +1463,28 @@ export function SimpleRulesWorkspace({
                     )}
                   </div>
 
-                  <div
-                    className="mt-3 rounded-lg px-3 py-2 text-sm font-medium"
-                    style={{
-                      backgroundColor: `${row.displayColor}14`,
-                      color: row.displayColor,
-                    }}
-                  >
+                  <p className="mt-3 text-[0.9375rem] font-semibold">
                     {row.reminderCount > 0
-                      ? `Lần 1–${row.reminderCount}: nhắc nhở 0đ · từ lần ${row.reminderCount + 1}: phạt ${formatAmount(row.defaultAmount)}đ/lần`
-                      : `Phạt ${formatAmount(row.defaultAmount)}đ ngay từ lần đầu`}
-                  </div>
+                      ? `Lần 1–${row.reminderCount}: chỉ nhắc nhở. Từ lần ${row.reminderCount + 1}: phạt ${formatAmount(row.defaultAmount)} đ mỗi lần.`
+                      : `Phạt ${formatAmount(row.defaultAmount)} đ ngay từ lần đầu.`}
+                  </p>
                 </article>
               ))
             )}
           </div>
 
-          {canEdit ? (
-            <div className="mt-5 flex flex-wrap items-end justify-between gap-4 rounded-xl bg-rose-50 p-4">
-              <label className="grid gap-1 text-sm font-medium text-slate-700">
-                Áp dụng từ ngày
-                <input
-                  aria-label="Ngày áp dụng phạt"
-                  onChange={(event) => setPenaltyDate(event.target.value)}
-                  type="date"
-                  value={penaltyDate}
-                />
-                <span className="text-xs font-normal text-slate-500">
-                  Có thể chọn ngày trong quá khứ. Lưu mới sẽ thay thế ngày áp dụng và quy định hiện
-                  tại.
-                </span>
-              </label>
-              <Button
-                disabled={saving || penaltyRows.length === 0}
-                onClick={() => void applyPenaltyRules()}
-                type="button"
-              >
-                {saving ? "Đang lưu…" : "Lưu & áp dụng bảng phạt"}
-              </Button>
-            </div>
-          ) : null}
+          {canEdit
+            ? saveBar({
+                dateLabel: "Ngày áp dụng phạt",
+                date: penaltyDate,
+                onDate: setPenaltyDate,
+                hint: "Có thể chọn ngày đã qua. Bản lưu mới thay cho quy định hiện tại.",
+                invalid: penaltyRows.length === 0,
+                onSave: applyPenaltyRules,
+                saveLabel: "Lưu & áp dụng bảng phạt",
+                empty: rules.penalty.status === "EMPTY",
+              })
+            : null}
         </div>
       )}
     </section>

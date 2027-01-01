@@ -14,7 +14,7 @@ import type {
   UserUpdateInput,
 } from "@ald/contracts";
 import { prisma, type Prisma } from "@ald/db";
-import { DomainError, requirePermission, type ActorContext, type AuthRole } from "@ald/domain";
+import { DomainError, requirePermission, type ActorContext } from "@ald/domain";
 
 import { auth } from "./auth";
 import { systemAuditReason } from "./audit-service";
@@ -2162,8 +2162,4 @@ export async function updateUserAccount(
     });
     return after;
   });
-}
-
-export function isKnownRole(value: string): value is AuthRole {
-  return value === "GENERAL_MANAGER" || value === "TRAINING_MANAGER" || value === "LIVE_EMPLOYEE";
 }

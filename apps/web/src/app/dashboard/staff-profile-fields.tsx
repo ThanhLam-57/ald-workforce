@@ -2,6 +2,7 @@
 
 import { useId, type ChangeEvent, type ReactNode } from "react";
 
+import { IntegerInput } from "./integer-input";
 import type { StaffWorkspaceCapabilities } from "./staff-workspace-capabilities";
 
 export type StaffProfileFieldErrors = Readonly<Record<string, readonly string[] | undefined>>;
@@ -40,19 +41,24 @@ function firstError(
   return errors[field]?.[0];
 }
 
+/** Dấu * vẽ bằng CSS để không lẫn vào tên ô; trình đọc màn hình dựa vào thuộc tính required. */
+export const requiredMarkClass = "after:text-rose-700 after:content-['_*']";
+
 function ProfileField({
   children,
   error,
   label,
+  required = false,
 }: Readonly<{
   children: (descriptionId: string | undefined) => ReactNode;
   error: string | undefined;
   label: string;
+  required?: boolean;
 }>) {
   const errorId = useId();
   return (
-    <label className="grid gap-1 text-sm font-medium">
-      {label}
+    <label className="grid content-start gap-1 text-sm font-medium">
+      <span className={required ? requiredMarkClass : undefined}>{label}</span>
       {children(error ? errorId : undefined)}
       {error ? (
         <span className="text-xs font-normal text-rose-700" id={errorId} role="alert">
@@ -64,6 +70,7 @@ function ProfileField({
 }
 
 export function StaffProfileFields({
+  attendanceMachineCodeRequired = false,
   capabilities,
   errors = {},
   joinedDateRequired = false,
@@ -78,6 +85,7 @@ export function StaffProfileFields({
   today,
   values,
 }: Readonly<{
+  attendanceMachineCodeRequired?: boolean;
   capabilities: StaffWorkspaceCapabilities;
   errors?: StaffProfileFieldErrors;
   joinedDateRequired?: boolean;
@@ -106,9 +114,9 @@ export function StaffProfileFields({
 
   return (
     <>
-      <h3 className="mt-5 font-semibold">A. Thông tin cơ bản</h3>
+      <h3 className="mt-6 text-lg font-semibold">Thông tin cơ bản</h3>
       <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-        <ProfileField error={firstError(errors, "fullName")} label="Họ và tên">
+        <ProfileField error={firstError(errors, "fullName")} label="Họ và tên" required>
           {(descriptionId) => (
             <input {...inputProps("fullName")} aria-describedby={descriptionId} required />
           )}
@@ -135,7 +143,7 @@ export function StaffProfileFields({
               ) : null}
               {onRetryStaffCode ? (
                 <button
-                  className="w-fit text-xs font-medium text-sky-700 underline"
+                  className="w-fit text-xs font-medium text-brand-700 underline"
                   type="button"
                   onClick={onRetryStaffCode}
                 >
@@ -149,12 +157,14 @@ export function StaffProfileFields({
           <ProfileField
             error={firstError(errors, "attendanceMachineCode")}
             label="Mã máy chấm công"
+            required={attendanceMachineCodeRequired}
           >
             {(descriptionId) => (
               <input
                 {...inputProps("attendanceMachineCode")}
                 aria-describedby={descriptionId}
                 disabled={!capabilities.canEditAssignment}
+                required={attendanceMachineCodeRequired}
               />
             )}
           </ProfileField>
@@ -169,7 +179,7 @@ export function StaffProfileFields({
             />
           )}
         </ProfileField>
-        <ProfileField error={firstError(errors, "jobTitle")} label="Vị trí công việc">
+        <ProfileField error={firstError(errors, "jobTitle")} label="Vị trí công việc" required>
           {(descriptionId) => (
             <input {...inputProps("jobTitle")} aria-describedby={descriptionId} required />
           )}
@@ -184,7 +194,11 @@ export function StaffProfileFields({
             </select>
           )}
         </ProfileField>
-        <ProfileField error={firstError(errors, "joinedDate")} label="Ngày gia nhập">
+        <ProfileField
+          error={firstError(errors, "joinedDate")}
+          label="Ngày gia nhập"
+          required={joinedDateRequired}
+        >
           {(descriptionId) => (
             <input
               {...inputProps("joinedDate")}
@@ -194,7 +208,11 @@ export function StaffProfileFields({
             />
           )}
         </ProfileField>
-        <ProfileField error={firstError(errors, "officialDate")} label="Ngày chính thức">
+        <ProfileField
+          error={firstError(errors, "officialDate")}
+          label="Ngày chính thức"
+          required={officialDateRequired && values.employmentCategory === "OFFICIAL"}
+        >
           {(descriptionId) => (
             <input
               {...inputProps("officialDate")}
@@ -234,25 +252,29 @@ export function StaffProfileFields({
           </>
         ) : null}
         {capabilities.canViewSalary ? (
-          <ProfileField error={firstError(errors, "baseSalaryAmount")} label="Lương cơ bản (VND)">
+          <ProfileField
+            error={firstError(errors, "baseSalaryAmount")}
+            label="Lương cơ bản (VND)"
+            required={capabilities.canEditSalary}
+          >
             {(descriptionId) => (
-              <input
-                {...inputProps("baseSalaryAmount")}
+              <IntegerInput
                 aria-describedby={descriptionId}
+                aria-invalid={firstError(errors, "baseSalaryAmount") ? true : undefined}
                 disabled={!capabilities.canEditSalary}
-                inputMode="numeric"
-                min="0"
-                pattern="[0-9]*"
+                name="baseSalaryAmount"
+                onValueChange={(value) => onChange("baseSalaryAmount", value)}
                 required={capabilities.canEditSalary}
+                value={values.baseSalaryAmount}
               />
             )}
           </ProfileField>
         ) : null}
       </div>
 
-      <h3 className="mt-5 font-semibold">B. TikTok và mạng xã hội</h3>
+      <h3 className="mt-6 text-lg font-semibold">TikTok và mạng xã hội</h3>
       <div className="mt-3 grid gap-4 md:grid-cols-3">
-        <ProfileField error={firstError(errors, "streamingAlias")} label="Tên kênh TikTok / ACC">
+        <ProfileField error={firstError(errors, "streamingAlias")} label="Tên kênh TikTok">
           {(descriptionId) => (
             <input {...inputProps("streamingAlias")} aria-describedby={descriptionId} />
           )}
@@ -273,7 +295,7 @@ export function StaffProfileFields({
         </ProfileField>
       </div>
 
-      <h3 className="mt-5 font-semibold">C. Liên hệ và học vấn</h3>
+      <h3 className="mt-6 text-lg font-semibold">Liên hệ và học vấn</h3>
       <div className="mt-3 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         <ProfileField error={firstError(errors, "phone")} label="Số điện thoại">
           {(descriptionId) => <input {...inputProps("phone")} aria-describedby={descriptionId} />}
@@ -308,7 +330,7 @@ export function StaffProfileFields({
         </ProfileField>
       </div>
 
-      <h3 className="mt-5 font-semibold">D. Ngân hàng và CCCD</h3>
+      <h3 className="mt-6 text-lg font-semibold">Ngân hàng và CCCD</h3>
       <div className="mt-3 grid gap-4 md:grid-cols-3">
         <ProfileField error={firstError(errors, "citizenIdNumber")} label="Số CCCD / CMND">
           {(descriptionId) => (

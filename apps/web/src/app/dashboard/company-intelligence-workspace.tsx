@@ -5,7 +5,7 @@ import type {
   CompanyMonthlyReportDto,
   PerformanceLevelOptionDto,
 } from "@ald/contracts";
-import { Button } from "@ald/ui";
+import { Button, buttonClassName } from "@ald/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Bar,
@@ -20,11 +20,9 @@ import {
   YAxis,
 } from "recharts";
 
-import {
-  compactChartNumber,
-  responsiveTooltipStyle,
-  truncateChartLabel,
-} from "./chart-format";
+import { compactChartNumber, responsiveTooltipStyle, truncateChartLabel } from "./chart-format";
+import { displayDate, FilterField, PageToolbar, payrollStatusLabel, StatStrip } from "./page-ui";
+import { employmentStatusLabels } from "./staff-display";
 import { useReportingAutoRefresh } from "./use-reporting-auto-refresh";
 
 type BranchOption = Readonly<{ id: string; code: string; name: string }>;
@@ -81,37 +79,40 @@ export function CompanyIntelligenceWorkspace({
     return params;
   }, [branchId, employmentCategory, employmentStatus, levelId, month]);
 
-  const load = useCallback(async (silent = false) => {
-    const sequence = ++loadSequence.current;
-    if (!silent) {
-      setLoading(true);
-      setError(null);
-    }
-    try {
-      const dashboardParams = new URLSearchParams({ month });
-      if (branchId) dashboardParams.set("branchId", branchId);
-      const [dashboardData, reportData, levelData] = await Promise.all([
-        fetch(`/api/company-dashboard?${dashboardParams}`, { cache: "no-store" }).then(
-          responseData<CompanyDashboardDto>,
-        ),
-        fetch(`/api/company-report?${reportParams}`, { cache: "no-store" }).then(
-          responseData<CompanyMonthlyReportDto>,
-        ),
-        fetch("/api/rules/configured/levels", { cache: "no-store" }).then(
-          responseData<readonly PerformanceLevelOptionDto[]>,
-        ),
-      ]);
-      if (sequence !== loadSequence.current) return;
-      setDashboard(dashboardData);
-      setReport(reportData);
-      setLevels(levelData);
-    } catch (loadError) {
-      if (sequence !== loadSequence.current) return;
-      setError(loadError instanceof Error ? loadError.message : "Không thể tải báo cáo.");
-    } finally {
-      if (sequence === loadSequence.current) setLoading(false);
-    }
-  }, [branchId, month, reportParams]);
+  const load = useCallback(
+    async (silent = false) => {
+      const sequence = ++loadSequence.current;
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
+      try {
+        const dashboardParams = new URLSearchParams({ month });
+        if (branchId) dashboardParams.set("branchId", branchId);
+        const [dashboardData, reportData, levelData] = await Promise.all([
+          fetch(`/api/company-dashboard?${dashboardParams}`, { cache: "no-store" }).then(
+            responseData<CompanyDashboardDto>,
+          ),
+          fetch(`/api/company-report?${reportParams}`, { cache: "no-store" }).then(
+            responseData<CompanyMonthlyReportDto>,
+          ),
+          fetch("/api/rules/configured/levels", { cache: "no-store" }).then(
+            responseData<readonly PerformanceLevelOptionDto[]>,
+          ),
+        ]);
+        if (sequence !== loadSequence.current) return;
+        setDashboard(dashboardData);
+        setReport(reportData);
+        setLevels(levelData);
+      } catch (loadError) {
+        if (sequence !== loadSequence.current) return;
+        setError(loadError instanceof Error ? loadError.message : "Không thể tải báo cáo.");
+      } finally {
+        if (sequence === loadSequence.current) setLoading(false);
+      }
+    },
+    [branchId, month, reportParams],
+  );
 
   useEffect(() => {
     const timeout = window.setTimeout(() => void load(), 0);
@@ -143,59 +144,50 @@ export function CompanyIntelligenceWorkspace({
     })) ?? [];
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-sky-700">
-            GM Intelligence
-          </p>
-          <h2 className="mt-1 text-xl font-semibold">Dashboard và báo cáo toàn công ty</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Projection trực tiếp từ attendance, live metrics và payroll snapshot.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            disabled={loading}
-            onClick={() => void load()}
-            type="button"
-            variant="outline-sky"
-          >
-            {loading ? "Đang cập nhật…" : "Cập nhật ngay"}
-          </Button>
-          <a
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            href={`/api/exports/company-report?${reportParams}&format=xlsx`}
-          >
-            Xuất XLSX
-          </a>
-          <a
-            className="rounded-lg border border-slate-300 px-3 py-2 text-sm"
-            href={`/api/exports/company-report?${reportParams}&format=pdf`}
-          >
-            Xuất PDF
-          </a>
-        </div>
-      </div>
-
-      <p className="mt-3 text-xs text-slate-500">
-        Tự động đồng bộ khi quay lại trang và mỗi 30 giây
-        {report
-          ? ` · Dữ liệu server lúc ${new Intl.DateTimeFormat("vi-VN", {
-              dateStyle: "short",
-              timeStyle: "medium",
-              timeZone: "Asia/Ho_Chi_Minh",
-            }).format(new Date(report.generatedAt))}`
-          : ""}
-      </p>
-
-      <div className="mt-5 grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-        <label className="grid gap-1 text-sm">
-          Tháng
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          <>
+            {report ? (
+              <span className="text-sm text-slate-500">
+                Số liệu lúc{" "}
+                {new Intl.DateTimeFormat("vi-VN", {
+                  timeStyle: "short",
+                  timeZone: "Asia/Ho_Chi_Minh",
+                }).format(new Date(report.generatedAt))}
+              </span>
+            ) : null}
+            <Button
+              disabled={loading}
+              onClick={() => void load()}
+              title="Số liệu tự cập nhật mỗi 30 giây"
+              type="button"
+              variant="secondary"
+            >
+              {loading ? "Đang cập nhật…" : "Cập nhật ngay"}
+            </Button>
+            {(
+              [
+                ["xlsx", "Tải Excel"],
+                ["pdf", "Tải PDF"],
+              ] as const
+            ).map(([format, label]) => (
+              <a
+                className={buttonClassName({ variant: "secondary" })}
+                href={`/api/exports/company-report?${reportParams}&format=${format}`}
+                key={format}
+              >
+                {label}
+              </a>
+            ))}
+          </>
+        }
+        title="Báo cáo công ty"
+      >
+        <FilterField label="Tháng">
           <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Cơ sở
+        </FilterField>
+        <FilterField label="Cơ sở">
           <select value={branchId} onChange={(event) => setBranchId(event.target.value)}>
             <option value="">Toàn công ty</option>
             {branches.map((branch) => (
@@ -204,9 +196,8 @@ export function CompanyIntelligenceWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Loại nhân sự
+        </FilterField>
+        <FilterField label="Loại nhân sự">
           <select
             value={employmentCategory}
             onChange={(event) => setEmploymentCategory(event.target.value)}
@@ -217,9 +208,8 @@ export function CompanyIntelligenceWorkspace({
             <option value="CONTRACTOR">Hợp đồng</option>
             <option value="INTERN">Thực tập</option>
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Trạng thái
+        </FilterField>
+        <FilterField label="Trạng thái">
           <select
             value={employmentStatus}
             onChange={(event) => setEmploymentStatus(event.target.value)}
@@ -229,9 +219,8 @@ export function CompanyIntelligenceWorkspace({
             <option value="ON_LEAVE">Tạm nghỉ</option>
             <option value="TERMINATED">Đã nghỉ</option>
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Level
+        </FilterField>
+        <FilterField label="Cấp bậc">
           <select value={levelId} onChange={(event) => setLevelId(event.target.value)}>
             <option value="">Tất cả</option>
             {levels.map((level) => (
@@ -240,8 +229,8 @@ export function CompanyIntelligenceWorkspace({
               </option>
             ))}
           </select>
-        </label>
-      </div>
+        </FilterField>
+      </PageToolbar>
 
       {error ? (
         <div className="mt-5 break-words rounded-xl bg-rose-50 p-4 text-sm text-rose-700 [overflow-wrap:anywhere]">
@@ -251,41 +240,132 @@ export function CompanyIntelligenceWorkspace({
         <p className="mt-5 text-sm text-slate-500">Đang tổng hợp báo cáo…</p>
       ) : (
         <>
-          <div className="mt-5 grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-            {[
-              ["Tổng xu", coins(dashboard.totals.revenueAmount)],
-              ["Tổng công", dashboard.totals.workUnits],
-              ["Tiền phạt", money(dashboard.totals.penalties)],
-              ["Payroll", money(dashboard.totals.payrollTotal)],
-              ["Thiếu chấm công", String(dashboard.totals.missingAttendance)],
-              ["Payroll chưa review", String(dashboard.totals.unreviewedPayroll)],
-            ].map(([label, value]) => (
-              <div
-                className="min-w-0 rounded-xl bg-slate-50 p-4 [overflow-wrap:anywhere]"
-                key={label}
+          <StatStrip
+            items={[
+              { label: "Tổng xu", value: coins(dashboard.totals.revenueAmount) },
+              {
+                label: "Tổng công",
+                value: Number(dashboard.totals.workUnits).toLocaleString("vi-VN"),
+              },
+              { label: "Tiền phạt", value: `${money(dashboard.totals.penalties)} ₫` },
+              { label: "Tổng lương", value: `${money(dashboard.totals.payrollTotal)} ₫` },
+              {
+                label: "Ngày thiếu công",
+                value: String(dashboard.totals.missingAttendance),
+                tone: dashboard.totals.missingAttendance > 0 ? "danger" : "default",
+              },
+              { label: "Bảng lương chưa chốt", value: String(dashboard.totals.unreviewedPayroll) },
+            ]}
+          />
+
+          <div className="mt-6 overflow-x-auto">
+            <table className="attendance-table attendance-table-roomy min-w-[52rem] text-sm">
+              <thead>
+                <tr>
+                  <th className="text-left">Cơ sở</th>
+                  <th className="text-right">Tổng xu</th>
+                  <th className="text-right">Công</th>
+                  <th className="text-right">Phạt</th>
+                  <th className="text-right">Tổng lương</th>
+                  <th className="text-right">Ngày thiếu công</th>
+                  <th className="text-left">Bảng lương</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dashboard.branches.map((branch) => (
+                  <tr key={branch.id}>
+                    <td>
+                      <Button
+                        className="max-w-64 whitespace-normal break-words text-left [overflow-wrap:anywhere]"
+                        onClick={() => setBranchId(branch.id)}
+                        size="compact"
+                        variant="link"
+                      >
+                        {branch.code} — {branch.name}
+                      </Button>
+                    </td>
+                    <td className="text-right">{coins(branch.revenueAmount)}</td>
+                    <td className="text-right">
+                      {Number(branch.workUnits).toLocaleString("vi-VN")}
+                    </td>
+                    <td className="text-right">{money(branch.penalties)}</td>
+                    <td className="text-right">{money(branch.payrollTotal)}</td>
+                    <td className="text-right">{branch.missingAttendance}</td>
+                    <td>{payrollStatusLabel(branch.payrollStatus)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="mt-6 border-t border-slate-200">
+            {report.branches.map((branch) => (
+              <details
+                className="min-w-0 border-b border-slate-200 py-3 [overflow-wrap:anywhere]"
+                key={branch.branch.id}
               >
-                <div className="break-words text-xs uppercase tracking-wide text-slate-500">
-                  {label}
+                <summary className="cursor-pointer break-words py-1 font-semibold">
+                  {branch.branch.code} — {branch.branch.name}, {branch.staff.length} nhân viên
+                </summary>
+                <div className="mt-4 overflow-x-auto">
+                  <table className="attendance-table attendance-table-roomy min-w-[52rem] text-sm">
+                    <thead>
+                      <tr>
+                        <th className="text-left">Nhân viên</th>
+                        {report.weeks.map((week) => (
+                          <th className="text-right" key={week.weekNo}>
+                            Tuần {week.weekNo}
+                          </th>
+                        ))}
+                        <th className="text-right">Tổng xu tháng</th>
+                        <th className="text-right">Thưởng xu</th>
+                        <th className="text-right">Thưởng tháng</th>
+                        <th className="text-right">Lương cơ bản</th>
+                        <th className="text-right">Thu nhập</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {branch.staff.map((row) => (
+                        <tr key={row.staff.id}>
+                          <td>
+                            {row.staff.staffCode} — {row.staff.fullName}
+                            <div className="text-xs text-slate-500">
+                              {employmentStatusLabels[row.staff.employmentStatus]},{" "}
+                              {row.staff.performanceLevel?.name ?? "Chưa xếp hạng"}
+                            </div>
+                          </td>
+                          {row.weeks.map((week) => (
+                            <td className="text-right" key={week.weekNo}>
+                              {coins(week.revenueAmount)}
+                            </td>
+                          ))}
+                          <td className="text-right">{coins(row.totals.revenueAmount)}</td>
+                          <td className="text-right">{money(row.totals.revenueBonus)}</td>
+                          <td className="text-right">{money(row.totals.monthlyBonus)}</td>
+                          <td className="text-right">{money(row.totals.baseSalary)}</td>
+                          <td className="text-right font-medium">
+                            {money(row.totals.totalIncome)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
                 </div>
-                <div className="mt-2 break-words text-lg font-semibold">{value}</div>
-              </div>
+              </details>
             ))}
           </div>
 
-          <div className="mt-6 grid gap-5 xl:grid-cols-2">
+          <div className="mt-8 grid gap-x-10 gap-y-7 xl:grid-cols-2">
             {[
               ["Tổng xu theo cơ sở", branchChart, "bar"],
-              ["Top xu nhân viên", employeeChart, "bar"],
-              ["Xu hướng xu theo ngày", trendChart, "line"],
+              ["Nhân viên có xu cao nhất", employeeChart, "bar"],
+              ["Xu theo ngày", trendChart, "line"],
               ["Thưởng và phạt theo cơ sở", bonusChart, "breakdown"],
             ].map(([title, data, kind]) => (
-              <div
-                className="min-w-0 overflow-hidden rounded-xl border border-slate-200 p-4"
-                key={String(title)}
-              >
-                <h3 className="break-words font-medium [overflow-wrap:anywhere]">
+              <div className="min-w-0 overflow-hidden" key={String(title)}>
+                <h2 className="break-words border-b-2 border-brand-700 pb-2 text-lg font-semibold">
                   {String(title)}
-                </h3>
+                </h2>
                 <div className="mt-3 h-64 min-w-0 overflow-hidden">
                   <ResponsiveContainer height="100%" width="100%">
                     {kind === "line" ? (
@@ -293,7 +373,7 @@ export function CompanyIntelligenceWorkspace({
                         data={data as typeof trendChart}
                         margin={{ top: 8, right: 8, bottom: 8, left: 8 }}
                       >
-                        <CartesianGrid strokeDasharray="3 3" />
+                        <CartesianGrid stroke="#dfe7da" vertical={false} />
                         <XAxis dataKey="date" minTickGap={12} tick={{ fontSize: 11 }} />
                         <YAxis
                           tick={{ fontSize: 11 }}
@@ -309,14 +389,14 @@ export function CompanyIntelligenceWorkspace({
                           labelStyle={{ overflowWrap: "anywhere", whiteSpace: "normal" }}
                           wrapperStyle={{ maxWidth: "calc(100vw - 2rem)", zIndex: 60 }}
                         />
-                        <Line dataKey="value" dot={false} stroke="#0284C7" strokeWidth={2} />
+                        <Line dataKey="value" dot={false} stroke="#238a0c" strokeWidth={2} />
                       </LineChart>
                     ) : (
                       <BarChart
                         data={data as typeof bonusChart}
                         margin={{ top: 8, right: 8, bottom: 20, left: 8 }}
                       >
-                        <CartesianGrid strokeDasharray="3 3" />
+                        <CartesianGrid stroke="#dfe7da" vertical={false} />
                         <XAxis
                           dataKey="name"
                           height={48}
@@ -348,11 +428,11 @@ export function CompanyIntelligenceWorkspace({
                                 whiteSpace: "normal",
                               }}
                             />
-                            <Bar dataKey="bonus" fill="#0EA5E9" name="Thưởng" />
-                            <Bar dataKey="penalty" fill="#F43F5E" name="Phạt" />
+                            <Bar dataKey="bonus" maxBarSize={48} fill="#2fad04" name="Thưởng" />
+                            <Bar dataKey="penalty" maxBarSize={48} fill="#F43F5E" name="Phạt" />
                           </>
                         ) : (
-                          <Bar dataKey="value" fill="#0284C7" name="Số xu" />
+                          <Bar dataKey="value" maxBarSize={64} fill="#238a0c" name="Số xu" />
                         )}
                       </BarChart>
                     )}
@@ -362,117 +442,20 @@ export function CompanyIntelligenceWorkspace({
             ))}
           </div>
 
-          <div className="mt-6 overflow-x-auto rounded-xl border border-slate-200">
-            <table className="min-w-full text-sm">
-              <thead className="bg-slate-100 text-left">
-                <tr>
-                  <th className="px-3 py-3">Cơ sở</th>
-                  <th className="px-3 py-3">Tổng xu</th>
-                  <th className="px-3 py-3">Công</th>
-                  <th className="px-3 py-3">Phạt</th>
-                  <th className="px-3 py-3">Payroll</th>
-                  <th className="px-3 py-3">Thiếu CC</th>
-                  <th className="px-3 py-3">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody>
-                {dashboard.branches.map((branch) => (
-                  <tr className="border-t border-slate-100" key={branch.id}>
-                    <td className="px-3 py-3">
-                      <Button
-                        className="max-w-64 whitespace-normal break-words text-left [overflow-wrap:anywhere]"
-                        onClick={() => setBranchId(branch.id)}
-                        size="compact"
-                        variant="link"
-                      >
-                        {branch.code} — {branch.name}
-                      </Button>
-                    </td>
-                    <td className="px-3 py-3">{coins(branch.revenueAmount)}</td>
-                    <td className="px-3 py-3">{branch.workUnits}</td>
-                    <td className="px-3 py-3">{money(branch.penalties)}</td>
-                    <td className="px-3 py-3">{money(branch.payrollTotal)}</td>
-                    <td className="px-3 py-3">{branch.missingAttendance}</td>
-                    <td className="px-3 py-3">{branch.payrollStatus ?? "Chưa có"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-
-          <div className="mt-6 space-y-4">
-            {report.branches.map((branch) => (
-              <details
-                className="min-w-0 rounded-xl border border-slate-200 p-4 [overflow-wrap:anywhere]"
-                key={branch.branch.id}
-              >
-                <summary className="cursor-pointer break-words font-medium">
-                  {branch.branch.code} — {branch.branch.name} · {branch.staff.length} nhân viên
-                </summary>
-                <div className="mt-4 overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-slate-50">
-                      <tr>
-                        <th className="px-3 py-2 text-left">Nhân viên</th>
-                        {report.weeks.map((week) => (
-                          <th className="px-3 py-2 text-right" key={week.weekNo}>
-                            Tuần {week.weekNo}
-                          </th>
-                        ))}
-                        <th className="px-3 py-2 text-right">Tổng xu tháng</th>
-                        <th className="px-3 py-2 text-right">Thưởng xu</th>
-                        <th className="px-3 py-2 text-right">Thưởng tháng</th>
-                        <th className="px-3 py-2 text-right">Lương CB</th>
-                        <th className="px-3 py-2 text-right">Thu nhập</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {branch.staff.map((row) => (
-                        <tr className="border-t border-slate-100" key={row.staff.id}>
-                          <td className="px-3 py-2">
-                            {row.staff.staffCode} — {row.staff.fullName}
-                            <div className="text-xs text-slate-500">
-                              {row.staff.employmentStatus} ·{" "}
-                              {row.staff.performanceLevel?.name ?? "Chưa xếp hạng"}
-                            </div>
-                          </td>
-                          {row.weeks.map((week) => (
-                            <td className="px-3 py-2 text-right" key={week.weekNo}>
-                              {coins(week.revenueAmount)}
-                            </td>
-                          ))}
-                          <td className="px-3 py-2 text-right">
-                            {coins(row.totals.revenueAmount)}
-                          </td>
-                          <td className="px-3 py-2 text-right">{money(row.totals.revenueBonus)}</td>
-                          <td className="px-3 py-2 text-right">{money(row.totals.monthlyBonus)}</td>
-                          <td className="px-3 py-2 text-right">{money(row.totals.baseSalary)}</td>
-                          <td className="px-3 py-2 text-right font-medium">
-                            {money(row.totals.totalIncome)}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </details>
-            ))}
-          </div>
-
-          <div className="mt-6 rounded-xl bg-amber-50 p-4">
-            <h3 className="font-medium text-amber-900">Rule sắp hiệu lực trong 30 ngày</h3>
-            {dashboard.upcomingRules.length === 0 ? (
-              <p className="mt-2 text-sm text-amber-800">Không có rule sắp hiệu lực.</p>
-            ) : (
-              <ul className="mt-2 text-sm text-amber-900">
+          {dashboard.upcomingRules.length > 0 ? (
+            <section className="mt-8">
+              <h2 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+                Quy định sắp áp dụng
+              </h2>
+              <ul className="text-[0.9375rem]">
                 {dashboard.upcomingRules.map((rule) => (
-                  <li key={rule.id}>
-                    {rule.effectiveFrom} · {rule.type} · {rule.ruleSetName} v{rule.versionNo}
+                  <li className="border-b border-slate-200 py-2.5" key={rule.id}>
+                    {rule.ruleSetName}, từ {displayDate(rule.effectiveFrom)}
                   </li>
                 ))}
               </ul>
-            )}
-          </div>
+            </section>
+          ) : null}
         </>
       )}
     </section>

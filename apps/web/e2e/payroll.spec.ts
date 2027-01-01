@@ -54,6 +54,8 @@ function payrollFixture(
           staffCode: "LIVE01",
           fullName: "Nhân viên kiểm thử",
           streamingAlias: "live-test",
+          attendanceMachineCode: "MC01",
+          attendanceMachineCodeIntervals: [],
         },
         workUnits: "1",
         workedDayCount: 1,
@@ -200,23 +202,39 @@ test("Payroll lọc theo tháng, cơ sở, nhân viên và lưu ô chỉnh sửa
   await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/payroll");
 
-  await expect(page.getByRole("heading", { name: "Payroll", exact: true })).toBeVisible();
-  await expect(page.getByText("Kỳ lương theo tháng", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("1. Kỳ lương")).toHaveValue("2026-07");
+  await expect(page.getByRole("heading", { name: "Bảng lương", exact: true })).toBeVisible();
+  await page.getByLabel("Chọn tháng lương").fill("2026-07");
   await page
-    .getByLabel("Chọn nhân viên Payroll")
+    .getByLabel("Chọn nhân viên trong bảng lương")
     .selectOption("44444444-4444-4444-8444-444444444444");
-  await expect(page.getByText("Cơ sở kiểm thử · kỳ 07/2026", { exact: true })).toBeVisible();
+  await expect(page.locator("label", { hasText: "Nhân viên (1/1)" })).toBeVisible();
+  await expect(page.getByText("Nhân viên kiểm thử thực nhận 1.000.000 ₫")).toBeVisible();
   await expect(page.getByLabel("Thời lượng Live 2026-07-01")).toHaveAttribute("type", "text");
   await expect(page.getByLabel("Thời lượng Live 2026-07-01")).toHaveValue("00:00");
   await expect(page.getByLabel("Thời lượng tăng ca 2026-07-01")).toHaveAttribute("type", "text");
   await expect(page.getByLabel("Thời lượng tăng ca 2026-07-01")).toHaveValue("00:00");
-  await expect(page.getByText("Công thử việc · 85%", { exact: true })).toBeVisible();
+  await expect(page.getByText("Lương thử việc (85%)")).toBeVisible();
   await expect(page.getByText("Ngày lên chính thức", { exact: true })).toBeVisible();
+
+  const saveButton = page.getByRole("button", { name: "Lưu thay đổi" });
+  await page.getByLabel("Tạm ứng", { exact: true }).fill("300000");
+  await expect(page.getByText("Thực nhận dự tính 700.000 ₫", { exact: false })).toBeVisible();
+
+  // Rời phiếu đang sửa phải hỏi; từ chối thì giữ nguyên số đang nhập.
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByRole("button", { name: "Về danh sách" }).click();
+  await expect(page.getByLabel("Tạm ứng", { exact: true })).toHaveValue("300.000");
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.getByRole("link", { name: "Nhân viên", exact: true }).click();
+  await expect(page).toHaveURL(/\/payroll$/);
+  page.once("dialog", (dialog) => void dialog.accept());
+  await page.getByRole("button", { name: "Bỏ thay đổi" }).click();
+  await expect(page.getByLabel("Tạm ứng", { exact: true })).toHaveValue("0");
+  await expect(saveButton).toHaveCount(0);
 
   await page.getByLabel("Lương cơ bản áp dụng").fill("7000000");
   await expect(page.getByText("Có thay đổi chưa lưu.", { exact: false })).toBeVisible();
-  await page.getByRole("button", { name: "Lưu thay đổi" }).first().click();
+  await saveButton.click();
 
   await expect(page.getByText("Đã lưu và tính lại bảng lương.")).toBeVisible();
   expect(savedBody).toMatchObject({

@@ -17,6 +17,9 @@ import type {
 import { Button } from "@ald/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
 
+import { IntegerInput } from "./integer-input";
+import { displayDate, PageToolbar } from "./page-ui";
+
 type ApiPayload = Readonly<{
   data?: unknown;
   error?: Readonly<{ message?: unknown }>;
@@ -24,7 +27,7 @@ type ApiPayload = Readonly<{
 
 const typeLabels: Readonly<Record<ConfiguredRuleType, string>> = {
   DAILY_REWARD_TIERS: "Thưởng ngày",
-  MONTHLY_LEVEL_RULES: "Level & thưởng tháng",
+  MONTHLY_LEVEL_RULES: "Cấp bậc & thưởng tháng",
   SALARY_RULES: "Quy tắc lương",
   KPI_TEMPLATE: "Mẫu KPI",
 };
@@ -36,8 +39,29 @@ const statusLabels = {
   RETIRED: "Đã kết thúc",
 } as const;
 
+const attendanceLabels = {
+  DRAFT: "Chưa chốt",
+  PRESENT: "Có mặt",
+  ABSENT: "Vắng",
+  LEAVE: "Nghỉ phép",
+} as const;
+
+const proposalLabels = {
+  PENDING: "Chờ xác nhận",
+  CONFIRMED: "Đã xác nhận",
+  OVERRIDDEN: "Đã chọn bậc khác",
+} as const;
+
+/** Số từ máy chủ có thể có phần lẻ hoặc dấu âm; giữ nguyên chuỗi, chỉ thêm dấu phân cách. */
+function numberText(value: string): string {
+  const match = /^(-?)(\d+)(?:\.(\d+))?$/.exec(value);
+  if (!match) return value;
+  const whole = new Intl.NumberFormat("vi-VN").format(BigInt(match[2] ?? "0"));
+  return `${match[1]}${whole}${match[3] ? `,${match[3]}` : ""}`;
+}
+
 const inputClass =
-  "rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm disabled:bg-slate-100";
+  "min-h-10 rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-sm disabled:bg-slate-100";
 
 function currentMonth(): string {
   return new Intl.DateTimeFormat("en-CA", {
@@ -58,7 +82,7 @@ function today(): string {
 function payloadError(payload: ApiPayload): string {
   return typeof payload.error?.message === "string"
     ? payload.error.message
-    : "Không thể xử lý Rule Center.";
+    : "Không thể xử lý quy định.";
 }
 
 function DailyEditor({
@@ -80,7 +104,7 @@ function DailyEditor({
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 text-sm">
-        Chính sách khoảng
+        Khoảng trống giữa các bậc
         <select
           className={inputClass}
           disabled={disabled}
@@ -92,29 +116,29 @@ function DailyEditor({
             })
           }
         >
-          <option value="REQUIRE_CONTIGUOUS">Không cho phép gap</option>
-          <option value="ALLOW_GAPS">Cho phép gap</option>
+          <option value="REQUIRE_CONTIGUOUS">Không cho phép</option>
+          <option value="ALLOW_GAPS">Cho phép</option>
         </select>
       </label>
       <div className="overflow-x-auto">
-        <table className="min-w-[1050px] text-left text-sm">
-          <thead className="bg-slate-100">
+        <table className="attendance-table min-w-[1050px] text-left text-sm">
+          <thead>
             <tr>
-              <th className="p-2">Mã</th>
-              <th className="p-2">Tên bậc</th>
-              <th className="p-2">Từ</th>
-              <th className="p-2">Gồm cận từ</th>
-              <th className="p-2">Đến (trống = ∞)</th>
-              <th className="p-2">Gồm cận đến</th>
-              <th className="p-2">Thưởng VND</th>
-              <th className="p-2">Ưu tiên</th>
-              {!disabled ? <th className="p-2" /> : null}
+              <th>Mã</th>
+              <th>Tên bậc</th>
+              <th>Từ</th>
+              <th>Tính cả mốc từ</th>
+              <th>Đến (trống là không giới hạn)</th>
+              <th>Tính cả mốc đến</th>
+              <th>Thưởng (đ)</th>
+              <th>Ưu tiên</th>
+              {!disabled ? <th /> : null}
             </tr>
           </thead>
           <tbody>
             {value.tiers.map((tier, index) => (
-              <tr className="border-t border-slate-200" key={`${tier.code}-${index}`}>
-                <td className="p-1">
+              <tr key={`${tier.code}-${index}`}>
+                <td>
                   <input
                     className={inputClass}
                     disabled={disabled}
@@ -122,7 +146,7 @@ function DailyEditor({
                     onChange={(event) => updateTier(index, { code: event.target.value })}
                   />
                 </td>
-                <td className="p-1">
+                <td>
                   <input
                     className={inputClass}
                     disabled={disabled}
@@ -130,16 +154,15 @@ function DailyEditor({
                     onChange={(event) => updateTier(index, { name: event.target.value })}
                   />
                 </td>
-                <td className="p-1">
-                  <input
+                <td>
+                  <IntegerInput
                     className={inputClass}
                     disabled={disabled}
-                    inputMode="numeric"
                     value={tier.minRevenue}
-                    onChange={(event) => updateTier(index, { minRevenue: event.target.value })}
+                    onValueChange={(next) => updateTier(index, { minRevenue: next })}
                   />
                 </td>
-                <td className="p-1 text-center">
+                <td className="text-center">
                   <input
                     checked={tier.minInclusive}
                     disabled={disabled}
@@ -147,18 +170,15 @@ function DailyEditor({
                     onChange={(event) => updateTier(index, { minInclusive: event.target.checked })}
                   />
                 </td>
-                <td className="p-1">
-                  <input
+                <td>
+                  <IntegerInput
                     className={inputClass}
                     disabled={disabled}
-                    inputMode="numeric"
                     value={tier.maxRevenue ?? ""}
-                    onChange={(event) =>
-                      updateTier(index, { maxRevenue: event.target.value || null })
-                    }
+                    onValueChange={(next) => updateTier(index, { maxRevenue: next || null })}
                   />
                 </td>
-                <td className="p-1 text-center">
+                <td className="text-center">
                   <input
                     checked={tier.maxInclusive}
                     disabled={disabled}
@@ -166,16 +186,15 @@ function DailyEditor({
                     onChange={(event) => updateTier(index, { maxInclusive: event.target.checked })}
                   />
                 </td>
-                <td className="p-1">
-                  <input
+                <td>
+                  <IntegerInput
                     className={inputClass}
                     disabled={disabled}
-                    inputMode="numeric"
                     value={tier.rewardAmount}
-                    onChange={(event) => updateTier(index, { rewardAmount: event.target.value })}
+                    onValueChange={(next) => updateTier(index, { rewardAmount: next })}
                   />
                 </td>
-                <td className="p-1">
+                <td>
                   <input
                     className={`${inputClass} w-20`}
                     disabled={disabled}
@@ -187,7 +206,7 @@ function DailyEditor({
                   />
                 </td>
                 {!disabled ? (
-                  <td className="p-1">
+                  <td>
                     <button
                       className="text-rose-700"
                       type="button"
@@ -210,6 +229,7 @@ function DailyEditor({
       {!disabled ? (
         <Button
           type="button"
+          variant="secondary"
           onClick={() =>
             onChange({
               ...value,
@@ -235,6 +255,16 @@ function DailyEditor({
     </div>
   );
 }
+
+const moneyColumns: ReadonlySet<string> = new Set([
+  "minRevenue",
+  "maxRevenue",
+  "monthlyRevenueBonus",
+  "attendanceBonus",
+  "achievementBonus",
+  "retainLevelBonus",
+  "jumpLevelBonus",
+]);
 
 function MonthlyEditor({
   value,
@@ -273,14 +303,14 @@ function MonthlyEditor({
     { key: "monthlyRevenueBonus", label: "Thưởng xu tháng (cũ)" },
     { key: "attendanceBonus", label: "Thưởng chuyên cần" },
     { key: "achievementBonus", label: "Thưởng thành tích" },
-    { key: "retainLevelBonus", label: "Thưởng giữ level" },
-    { key: "jumpLevelBonus", label: "Thưởng nhảy level" },
+    { key: "retainLevelBonus", label: "Thưởng giữ bậc" },
+    { key: "jumpLevelBonus", label: "Thưởng nhảy bậc" },
     { key: "attendanceMinWorkUnits", label: "Công tối thiểu" },
   ];
   return (
     <div className="space-y-3">
       <label className="flex items-center gap-2 text-sm">
-        Chính sách khoảng
+        Khoảng trống giữa các bậc
         <select
           className={inputClass}
           disabled={disabled}
@@ -292,50 +322,61 @@ function MonthlyEditor({
             })
           }
         >
-          <option value="REQUIRE_CONTIGUOUS">Không cho phép gap</option>
-          <option value="ALLOW_GAPS">Cho phép gap</option>
+          <option value="REQUIRE_CONTIGUOUS">Không cho phép</option>
+          <option value="ALLOW_GAPS">Cho phép</option>
         </select>
       </label>
       <div className="overflow-x-auto">
-        <table className="min-w-[2200px] text-left text-xs">
-          <thead className="bg-slate-100">
+        <table className="attendance-table min-w-[2200px] text-left text-sm">
+          <thead>
             <tr>
               {textColumns.map((column) => (
-                <th className="p-2" key={column.key}>
-                  {column.label}
-                </th>
+                <th key={column.key}>{column.label}</th>
               ))}
-              <th className="p-2">Thứ tự</th>
-              <th className="p-2">Cận từ đóng</th>
-              <th className="p-2">Cận đến đóng</th>
-              <th className="p-2">Live tối thiểu</th>
-              <th className="p-2">Bước nhảy</th>
+              <th>Thứ tự</th>
+              <th>Tính cả mốc từ</th>
+              <th>Tính cả mốc đến</th>
+              <th>Live tối thiểu (phút)</th>
+              <th>Bước nhảy</th>
               {!disabled ? <th /> : null}
             </tr>
           </thead>
           <tbody>
             {value.levels.map((level, index) => (
-              <tr className="border-t border-slate-200" key={`${level.code}-${index}`}>
+              <tr key={`${level.code}-${index}`}>
                 {textColumns.map((column) => (
-                  <td className="p-1" key={column.key}>
-                    <input
-                      className={`${inputClass} w-32`}
-                      disabled={disabled}
-                      value={level[column.key] ?? ""}
-                      onChange={(event) =>
-                        updateLevel(index, {
-                          [column.key]:
-                            (column.key === "maxRevenue" ||
-                              column.key === "attendanceMinWorkUnits") &&
-                            !event.target.value
-                              ? null
-                              : event.target.value,
-                        })
-                      }
-                    />
+                  <td key={column.key}>
+                    {moneyColumns.has(column.key) ? (
+                      <IntegerInput
+                        aria-label={`${column.label} bậc ${index + 1}`}
+                        className={inputClass}
+                        disabled={disabled}
+                        onValueChange={(next) =>
+                          updateLevel(index, {
+                            [column.key]: column.key === "maxRevenue" && !next ? null : next,
+                          })
+                        }
+                        value={level[column.key] ?? ""}
+                      />
+                    ) : (
+                      <input
+                        aria-label={`${column.label} bậc ${index + 1}`}
+                        className={inputClass}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          updateLevel(index, {
+                            [column.key]:
+                              column.key === "attendanceMinWorkUnits" && !event.target.value
+                                ? null
+                                : event.target.value,
+                          })
+                        }
+                        value={level[column.key] ?? ""}
+                      />
+                    )}
                   </td>
                 ))}
-                <td className="p-1">
+                <td>
                   <input
                     className={`${inputClass} w-20`}
                     disabled={disabled}
@@ -346,7 +387,7 @@ function MonthlyEditor({
                     }
                   />
                 </td>
-                <td className="p-1 text-center">
+                <td className="text-center">
                   <input
                     checked={level.minInclusive}
                     disabled={disabled}
@@ -354,7 +395,7 @@ function MonthlyEditor({
                     onChange={(event) => updateLevel(index, { minInclusive: event.target.checked })}
                   />
                 </td>
-                <td className="p-1 text-center">
+                <td className="text-center">
                   <input
                     checked={level.maxInclusive}
                     disabled={disabled}
@@ -362,7 +403,7 @@ function MonthlyEditor({
                     onChange={(event) => updateLevel(index, { maxInclusive: event.target.checked })}
                   />
                 </td>
-                <td className="p-1">
+                <td>
                   <input
                     className={`${inputClass} w-28`}
                     disabled={disabled}
@@ -377,7 +418,7 @@ function MonthlyEditor({
                     }
                   />
                 </td>
-                <td className="p-1">
+                <td>
                   <input
                     className={`${inputClass} w-20`}
                     disabled={disabled}
@@ -391,7 +432,7 @@ function MonthlyEditor({
                   />
                 </td>
                 {!disabled ? (
-                  <td className="p-1">
+                  <td>
                     <button
                       className="text-rose-700"
                       type="button"
@@ -414,6 +455,7 @@ function MonthlyEditor({
       {!disabled ? (
         <Button
           type="button"
+          variant="secondary"
           onClick={() =>
             onChange({
               ...value,
@@ -421,7 +463,7 @@ function MonthlyEditor({
                 ...value.levels,
                 {
                   code: `L${value.levels.length + 1}`,
-                  name: `Level ${value.levels.length + 1}`,
+                  name: `Bậc ${value.levels.length + 1}`,
                   displayOrder: value.levels.length + 1,
                   minRevenue: "0",
                   maxRevenue: null,
@@ -440,7 +482,7 @@ function MonthlyEditor({
             })
           }
         >
-          Thêm level
+          Thêm bậc
         </Button>
       ) : null}
     </div>
@@ -460,11 +502,11 @@ function SalaryEditor({
     <div className="grid gap-4 md:grid-cols-3">
       <label className="text-sm">
         Lương cơ bản (VND)
-        <input
+        <IntegerInput
           className={`${inputClass} mt-1 w-full`}
           disabled={disabled}
           value={value.baseSalary}
-          onChange={(event) => onChange({ ...value, baseSalary: event.target.value })}
+          onValueChange={(next) => onChange({ ...value, baseSalary: next })}
         />
       </label>
       <label className="text-sm">
@@ -495,7 +537,7 @@ function SalaryEditor({
         />
       </label>
       <label className="text-sm">
-        Phút/ngày chuẩn
+        Số phút chuẩn mỗi ngày
         <input
           className={`${inputClass} mt-1 w-full`}
           disabled={disabled}
@@ -507,7 +549,7 @@ function SalaryEditor({
         />
       </label>
       <label className="text-sm">
-        Hệ số OT (basis points; 15000 = 1,5x)
+        Hệ số tăng ca (15000 là 1,5 lần)
         <input
           className={`${inputClass} mt-1 w-full`}
           disabled={disabled}
@@ -522,7 +564,7 @@ function SalaryEditor({
         />
       </label>
       <label className="text-sm">
-        OT miễn trừ mỗi ngày (phút)
+        Tăng ca không tính mỗi ngày (phút)
         <input
           className={`${inputClass} mt-1 w-full`}
           disabled={disabled}
@@ -540,7 +582,7 @@ function SalaryEditor({
         />
       </label>
       <label className="text-sm">
-        Prorate
+        Cách tính theo công
         <select
           className={`${inputClass} mt-1 w-full`}
           disabled={disabled}
@@ -556,7 +598,7 @@ function SalaryEditor({
           }
         >
           <option value="WORK_UNITS">Theo số công</option>
-          <option value="PRESENT_DAYS">Theo ngày hiện diện</option>
+          <option value="PRESENT_DAYS">Theo ngày có mặt</option>
         </select>
       </label>
       <label className="text-sm">
@@ -594,7 +636,7 @@ function SalaryEditor({
         >
           {[1, 10, 100, 1000].map((unit) => (
             <option key={unit} value={unit}>
-              {unit.toLocaleString("vi-VN")} VND
+              {unit.toLocaleString("vi-VN")} đ
             </option>
           ))}
         </select>
@@ -615,14 +657,14 @@ function SalaryEditor({
             })
           }
         >
-          <option value="HALF_UP">Half up</option>
-          <option value="HALF_EVEN">Half even</option>
-          <option value="FLOOR">Xuống</option>
-          <option value="CEILING">Lên</option>
+          <option value="HALF_UP">Từ 0,5 làm tròn lên</option>
+          <option value="HALF_EVEN">Làm tròn số chẵn gần nhất</option>
+          <option value="FLOOR">Luôn làm tròn xuống</option>
+          <option value="CEILING">Luôn làm tròn lên</option>
         </select>
       </label>
       <fieldset className="rounded-lg border border-slate-200 p-3 text-sm md:col-span-3">
-        <legend>Trạng thái được tính</legend>
+        <legend>Trạng thái chấm công được tính</legend>
         <div className="flex flex-wrap gap-4">
           {(["DRAFT", "PRESENT", "ABSENT", "LEAVE"] as const).map((status) => (
             <label className="flex items-center gap-1" key={status}>
@@ -644,7 +686,7 @@ function SalaryEditor({
                   })
                 }
               />
-              {status}
+              {attendanceLabels[status]}
             </label>
           ))}
           <label className="flex items-center gap-1">
@@ -708,25 +750,25 @@ function KpiEditor({
     });
   return (
     <div className="space-y-3 overflow-x-auto">
-      <table className="min-w-[1250px] text-left text-sm">
-        <thead className="bg-slate-100">
+      <table className="attendance-table min-w-[1250px] text-left text-sm">
+        <thead>
           <tr>
-            <th className="p-2">Mã</th>
-            <th className="p-2">Tiêu chí</th>
-            <th className="p-2">Mô tả</th>
-            <th className="p-2">Trọng số (bps)</th>
-            <th className="p-2">Điểm tối đa</th>
-            <th className="p-2">Bắt buộc evidence</th>
-            <th className="p-2">Bắt buộc note</th>
-            <th className="p-2">Thứ tự</th>
+            <th>Mã</th>
+            <th>Tiêu chí</th>
+            <th>Mô tả</th>
+            <th>Trọng số (10000 là 100%)</th>
+            <th>Điểm tối đa</th>
+            <th>Cần minh chứng</th>
+            <th>Cần ghi chú</th>
+            <th>Thứ tự</th>
             {!disabled ? <th /> : null}
           </tr>
         </thead>
         <tbody>
           {value.criteria.map((criterion, index) => (
-            <tr className="border-t border-slate-200" key={`${criterion.code}-${index}`}>
+            <tr key={`${criterion.code}-${index}`}>
               {(["code", "name", "description"] as const).map((key) => (
-                <td className="p-1" key={key}>
+                <td key={key}>
                   <input
                     className={`${inputClass} w-44`}
                     disabled={disabled}
@@ -736,7 +778,7 @@ function KpiEditor({
                 </td>
               ))}
               {(["weightBps", "maxScore"] as const).map((key) => (
-                <td className="p-1" key={key}>
+                <td key={key}>
                   <input
                     className={`${inputClass} w-28`}
                     disabled={disabled}
@@ -747,7 +789,7 @@ function KpiEditor({
                 </td>
               ))}
               {(["requiredEvidence", "requiredNote"] as const).map((key) => (
-                <td className="p-1 text-center" key={key}>
+                <td className="text-center" key={key}>
                   <input
                     checked={criterion[key]}
                     disabled={disabled}
@@ -756,7 +798,7 @@ function KpiEditor({
                   />
                 </td>
               ))}
-              <td className="p-1">
+              <td>
                 <input
                   className={`${inputClass} w-20`}
                   disabled={disabled}
@@ -766,7 +808,7 @@ function KpiEditor({
                 />
               </td>
               {!disabled ? (
-                <td className="p-1">
+                <td>
                   <button
                     className="text-rose-700"
                     type="button"
@@ -788,6 +830,7 @@ function KpiEditor({
       {!disabled ? (
         <Button
           type="button"
+          variant="secondary"
           onClick={() =>
             onChange({
               ...value,
@@ -934,72 +977,30 @@ export function ConfiguredRuleCenter({
   }
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Rule Center — thưởng, level, lương & KPI</h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Cấu hình có kiểu, version bất biến sau publish và khoảng hiệu lực [từ, đến).
-          </p>
-        </div>
-        {!isGeneralManager ? (
-          <span className="rounded-full bg-sky-100 px-3 py-1 text-sm text-sky-800">
-            Chỉ xem rule đang hiệu lực
-          </span>
-        ) : null}
-      </div>
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          isGeneralManager ? null : (
+            <span className="rounded-full bg-slate-100 px-3 py-1 text-[0.8125rem] font-semibold text-slate-600">
+              Chỉ xem
+            </span>
+          )
+        }
+        title="Quy định nâng cao"
+      />
+      <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">
+        Quy định đã áp dụng không sửa trực tiếp. Muốn thay đổi, hãy tạo bản nháp, sửa rồi áp dụng.
+      </p>
 
       {message ? (
-        <p className="mt-4 rounded-lg bg-amber-50 p-3 text-sm text-amber-900">{message}</p>
-      ) : null}
-
-      {isGeneralManager ? (
-        <div className="mt-5 flex flex-wrap items-end gap-2 rounded-xl bg-slate-50 p-3">
-          <label className="text-sm">
-            Loại rule
-            <select
-              className={`${inputClass} mt-1 block`}
-              value={newType}
-              onChange={(event) => setNewType(event.target.value as ConfiguredRuleType)}
-            >
-              {Object.entries(typeLabels).map(([type, label]) => (
-                <option key={type} value={type}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="min-w-64 flex-1 text-sm">
-            Tên bộ rule mới
-            <input
-              className={`${inputClass} mt-1 w-full`}
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-            />
-          </label>
-          <Button
-            type="button"
-            onClick={() =>
-              void run(async () => {
-                const created = (await request("/api/rules/configured", "POST", {
-                  type: newType,
-                  name: newName,
-                })) as ConfiguredRuleSetDto;
-                setNewName("");
-                setMessage("Đã tạo bộ rule và draft v1.");
-                await load();
-                selectVersion(created.versions[0]);
-              })
-            }
-          >
-            Tạo bộ rule
-          </Button>
-        </div>
+        <p className="mt-4 rounded-lg bg-slate-100 p-3 text-sm" role="status">
+          {message}
+        </p>
       ) : null}
 
       <div className="mt-5 grid gap-3 md:grid-cols-[1fr_2fr]">
         <label className="text-sm">
-          Version
+          Phiên bản
           <select
             className={`${inputClass} mt-1 w-full`}
             disabled={loading}
@@ -1011,15 +1012,15 @@ export function ConfiguredRuleCenter({
             {sets.flatMap((set) =>
               set.versions.map((version) => (
                 <option key={version.id} value={version.id}>
-                  {typeLabels[set.type]} · {set.name} · v{version.versionNo} ·{" "}
-                  {statusLabels[version.effectiveStatus]}
+                  {typeLabels[set.type]}: {set.name}, bản {version.versionNo} (
+                  {statusLabels[version.effectiveStatus].toLowerCase()})
                 </option>
               )),
             )}
           </select>
         </label>
         <label className="text-sm">
-          Ghi chú version
+          Ghi chú phiên bản
           <input
             className={`${inputClass} mt-1 w-full`}
             disabled={!editable}
@@ -1030,20 +1031,26 @@ export function ConfiguredRuleCenter({
       </div>
 
       {configuration && selected ? (
-        <div className="mt-5 rounded-xl border border-slate-200 p-4">
+        <div className="mt-5 border-t-2 border-brand-700 pt-4">
           <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-slate-600">
             <strong className="text-slate-900">{selectedSet?.name}</strong>
-            <span>v{selected.versionNo}</span>
-            <span>· {statusLabels[selected.effectiveStatus]}</span>
+            <span>bản {selected.versionNo}</span>
+            <span className="rounded-full bg-brand-100 px-3 py-1 text-[0.8125rem] font-semibold text-brand-800">
+              {statusLabels[selected.effectiveStatus]}
+            </span>
             <span>
-              · {selected.effectiveFrom ?? "chưa publish"} → {selected.effectiveTo ?? "∞"}
+              {selected.effectiveFrom
+                ? `từ ${displayDate(selected.effectiveFrom)}${
+                    selected.effectiveTo ? ` đến trước ${displayDate(selected.effectiveTo)}` : ""
+                  }`
+                : "chưa áp dụng"}
             </span>
           </div>
           <ConfigEditor disabled={!editable} value={configuration} onChange={setConfiguration} />
         </div>
       ) : (
         <p className="mt-5 text-sm text-slate-500">
-          {loading ? "Đang tải rule…" : "Chưa có rule phù hợp."}
+          {loading ? "Đang tải quy định…" : "Chưa có quy định."}
         </p>
       )}
 
@@ -1051,7 +1058,7 @@ export function ConfiguredRuleCenter({
         <>
           <div className="mt-4 grid gap-3 md:grid-cols-4">
             <label className="text-sm">
-              Hiệu lực từ
+              Áp dụng từ ngày
               <input
                 className={`${inputClass} mt-1 w-full`}
                 type="date"
@@ -1060,7 +1067,7 @@ export function ConfiguredRuleCenter({
               />
             </label>
             <label className="text-sm">
-              Hiệu lực đến (exclusive)
+              Đến trước ngày (trống là không giới hạn)
               <input
                 className={`${inputClass} mt-1 w-full`}
                 type="date"
@@ -1085,16 +1092,17 @@ export function ConfiguredRuleCenter({
                           rowVersion: selected.rowVersion,
                         },
                       )) as ConfiguredRuleVersionDto;
-                      setMessage("Đã lưu draft.");
+                      setMessage("Đã lưu bản nháp.");
                       await load();
                       selectVersion(updated);
                     })
                   }
                 >
-                  Lưu draft
+                  Lưu bản nháp
                 </Button>
                 <Button
                   type="button"
+                  variant="secondary"
                   onClick={() =>
                     void run(async () => {
                       await request(
@@ -1106,17 +1114,18 @@ export function ConfiguredRuleCenter({
                           rowVersion: selected.rowVersion,
                         },
                       );
-                      setMessage("Đã publish/lên lịch version.");
+                      setMessage("Đã áp dụng phiên bản này.");
                       await load();
                     })
                   }
                 >
-                  Publish
+                  Áp dụng
                 </Button>
               </>
             ) : null}
             <Button
               type="button"
+              variant="secondary"
               onClick={() =>
                 void run(async () => {
                   const draft = (await request("/api/rules/configured/drafts", "POST", {
@@ -1124,29 +1133,30 @@ export function ConfiguredRuleCenter({
                     cloneFromVersionId: selected.id,
                     notes: selected.notes,
                   })) as ConfiguredRuleVersionDto;
-                  setMessage("Đã clone thành draft mới.");
+                  setMessage("Đã tạo bản nháp mới.");
                   await load();
                   selectVersion(draft);
                 })
               }
             >
-              Clone draft
+              Tạo bản nháp từ bản này
             </Button>
             {selected.status === "ACTIVE" || selected.status === "SCHEDULED" ? (
               <Button
                 type="button"
+                variant="secondary"
                 onClick={() =>
                   void run(async () => {
                     await request(`/api/rules/configured/versions/${selected.id}/retire`, "POST", {
                       effectiveTo: effectiveTo,
                       rowVersion: selected.rowVersion,
                     });
-                    setMessage("Đã kết thúc version.");
+                    setMessage("Đã ngừng áp dụng phiên bản.");
                     await load();
                   })
                 }
               >
-                Retire
+                Ngừng áp dụng
               </Button>
             ) : null}
           </div>
@@ -1154,10 +1164,10 @@ export function ConfiguredRuleCenter({
       ) : null}
 
       {isGeneralManager && selected?.status === "DRAFT" ? (
-        <div className="mt-5 rounded-xl bg-sky-50 p-4">
+        <div className="mt-8 border-t-2 border-brand-700 pt-4">
           <div className="flex flex-wrap items-end gap-2">
             <label className="text-sm">
-              Tháng dữ liệu lịch sử
+              Thử với số liệu tháng
               <input
                 className={`${inputClass} mt-1 block`}
                 type="month"
@@ -1167,6 +1177,7 @@ export function ConfiguredRuleCenter({
             </label>
             <Button
               type="button"
+              variant="secondary"
               onClick={() =>
                 void run(async () => {
                   setImpact(
@@ -1178,11 +1189,12 @@ export function ConfiguredRuleCenter({
                 })
               }
             >
-              Xem tác động draft
+              Xem thay đổi
             </Button>
             {selectedSet && selectedSet.versions.length > 1 ? (
               <Button
                 type="button"
+                variant="secondary"
                 onClick={() =>
                   void run(async () => {
                     const previous = selectedSet.versions.find(
@@ -1199,34 +1211,34 @@ export function ConfiguredRuleCenter({
                   })
                 }
               >
-                So sánh version
+                So với bản trước
               </Button>
             ) : null}
           </div>
           {impact ? (
             <div className="mt-4 overflow-x-auto">
               <p className="text-sm font-medium">
-                Tổng hiện hành: {impact.totals.baselineValue} · Draft: {impact.totals.draftValue} ·
-                Chênh lệch: {impact.totals.delta}
+                Tổng hiện tại {numberText(impact.totals.baselineValue)}, bản nháp{" "}
+                {numberText(impact.totals.draftValue)}, chênh lệch {numberText(impact.totals.delta)}
               </p>
-              <table className="mt-2 min-w-full text-sm">
+              <table className="attendance-table attendance-table-roomy mt-2 min-w-[40rem] text-left text-sm">
                 <thead>
-                  <tr className="border-b border-sky-200 text-left">
-                    <th className="p-2">Nhân viên</th>
-                    <th className="p-2">Hiện hành</th>
-                    <th className="p-2">Draft</th>
-                    <th className="p-2">Chênh lệch</th>
+                  <tr>
+                    <th>Nhân viên</th>
+                    <th>Hiện hành</th>
+                    <th>Bản nháp</th>
+                    <th>Chênh lệch</th>
                   </tr>
                 </thead>
                 <tbody>
                   {impact.rows.map((row) => (
-                    <tr className="border-b border-sky-100" key={row.staffId}>
-                      <td className="p-2">
-                        {row.staffCode} · {row.fullName}
+                    <tr key={row.staffId}>
+                      <td>
+                        {row.staffCode} — {row.fullName}
                       </td>
-                      <td className="p-2">{row.baselineValue}</td>
-                      <td className="p-2">{row.draftValue}</td>
-                      <td className="p-2">{row.delta}</td>
+                      <td>{numberText(row.baselineValue)}</td>
+                      <td>{numberText(row.draftValue)}</td>
+                      <td>{numberText(row.delta)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1242,10 +1254,10 @@ export function ConfiguredRuleCenter({
       ) : null}
 
       {isGeneralManager ? (
-        <div className="mt-5 rounded-xl border border-slate-200 p-4">
-          <h3 className="font-semibold">Đề xuất level tháng</h3>
+        <div className="mt-8 border-t-2 border-brand-700 pt-4">
+          <h3 className="text-lg font-semibold">Đề xuất cấp bậc tháng</h3>
           <p className="mt-1 text-sm text-slate-600">
-            Level được xác nhận có hiệu lực từ ngày đầu tháng kế tiếp.
+            Cấp bậc đã xác nhận được áp dụng từ ngày đầu tháng sau.
           </p>
           <div className="mt-3 flex flex-wrap items-end gap-2">
             <input
@@ -1256,47 +1268,50 @@ export function ConfiguredRuleCenter({
             />
             <Button
               type="button"
+              variant="secondary"
               onClick={() =>
                 void run(async () => {
-                  await request("/api/rules/configured/level-proposals/generate", "POST", { month });
+                  await request("/api/rules/configured/level-proposals/generate", "POST", {
+                    month,
+                  });
                   await reloadProposals();
-                  setMessage("Đã tạo đề xuất level.");
+                  setMessage("Đã tạo đề xuất cấp bậc.");
                 })
               }
             >
               Tạo đề xuất
             </Button>
-            <Button type="button" onClick={() => void run(reloadProposals)}>
+            <Button type="button" variant="secondary" onClick={() => void run(reloadProposals)}>
               Tải danh sách
             </Button>
           </div>
           {proposals.length > 0 ? (
             <div className="mt-3 overflow-x-auto">
-              <table className="min-w-[900px] text-left text-sm">
-                <thead className="bg-slate-100">
+              <table className="attendance-table min-w-[900px] text-left text-sm">
+                <thead>
                   <tr>
-                    <th className="p-2">Nhân viên</th>
-                    <th className="p-2">Tổng xu</th>
-                    <th className="p-2">Đề xuất</th>
-                    <th className="p-2">Hiệu lực</th>
-                    <th className="p-2">Trạng thái</th>
-                    <th className="p-2">Override level (tùy chọn)</th>
-                    <th className="p-2" />
+                    <th>Nhân viên</th>
+                    <th>Tổng xu</th>
+                    <th>Đề xuất</th>
+                    <th>Áp dụng từ</th>
+                    <th>Trạng thái</th>
+                    <th>Chọn bậc khác (không bắt buộc)</th>
+                    <th />
                   </tr>
                 </thead>
                 <tbody>
                   {proposals.map((proposal) => (
-                    <tr className="border-t border-slate-200" key={proposal.id}>
-                      <td className="p-2">
-                        {proposal.staff.staffCode} · {proposal.staff.fullName}
+                    <tr key={proposal.id}>
+                      <td>
+                        {proposal.staff.staffCode} — {proposal.staff.fullName}
                       </td>
-                      <td className="p-2">{proposal.monthlyRevenue}</td>
-                      <td className="p-2">
-                        {proposal.suggestedLevel.code} · {proposal.suggestedLevel.name}
+                      <td>{numberText(proposal.monthlyRevenue)}</td>
+                      <td>
+                        {proposal.suggestedLevel.code} — {proposal.suggestedLevel.name}
                       </td>
-                      <td className="p-2">{proposal.effectiveFrom}</td>
-                      <td className="p-2">{proposal.status}</td>
-                      <td className="p-2">
+                      <td>{displayDate(proposal.effectiveFrom)}</td>
+                      <td>{proposalLabels[proposal.status]}</td>
+                      <td>
                         <select
                           className={`${inputClass} w-full`}
                           disabled={proposal.status !== "PENDING"}
@@ -1305,18 +1320,19 @@ export function ConfiguredRuleCenter({
                             setOverrides({ ...overrides, [proposal.id]: event.target.value })
                           }
                         >
-                          <option value="">Xác nhận level đề xuất</option>
+                          <option value="">Theo đề xuất</option>
                           {levelOptions.map((level) => (
                             <option key={level.id} value={level.id}>
-                              {level.code} · {level.name}
+                              {level.code} — {level.name}
                             </option>
                           ))}
                         </select>
                       </td>
-                      <td className="p-2">
+                      <td>
                         {proposal.status === "PENDING" ? (
                           <Button
                             type="button"
+                            variant="secondary"
                             onClick={() =>
                               void run(async () => {
                                 await request(
@@ -1342,6 +1358,54 @@ export function ConfiguredRuleCenter({
             </div>
           ) : null}
         </div>
+      ) : null}
+      {isGeneralManager ? (
+        <details className="mt-8 border-t border-slate-200 pt-3">
+          <summary className="cursor-pointer py-1 font-semibold">Tạo bộ quy định mới</summary>
+          <div className="mt-3 flex flex-wrap items-end gap-3">
+            <label className="text-sm">
+              Loại quy định
+              <select
+                className={`${inputClass} mt-1 block`}
+                value={newType}
+                onChange={(event) => setNewType(event.target.value as ConfiguredRuleType)}
+              >
+                {Object.entries(typeLabels).map(([type, label]) => (
+                  <option key={type} value={type}>
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="min-w-64 flex-1 text-sm">
+              Tên bộ quy định mới
+              <input
+                className={`${inputClass} mt-1 w-full`}
+                value={newName}
+                onChange={(event) => setNewName(event.target.value)}
+              />
+            </label>
+            <Button
+              disabled={!newName.trim()}
+              type="button"
+              variant="secondary"
+              onClick={() =>
+                void run(async () => {
+                  const created = (await request("/api/rules/configured", "POST", {
+                    type: newType,
+                    name: newName,
+                  })) as ConfiguredRuleSetDto;
+                  setNewName("");
+                  setMessage("Đã tạo bộ quy định và bản nháp đầu tiên.");
+                  await load();
+                  selectVersion(created.versions[0]);
+                })
+              }
+            >
+              Tạo bộ quy định
+            </Button>
+          </div>
+        </details>
       ) : null}
     </section>
   );

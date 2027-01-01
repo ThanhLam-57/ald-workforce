@@ -8,7 +8,7 @@ import type {
   BranchOverviewRowDto,
   BranchOverviewTotalsDto,
 } from "@ald/contracts";
-import { Button } from "@ald/ui";
+import { Button, buttonClassName } from "@ald/ui";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import {
   useCallback,
@@ -26,11 +26,10 @@ import {
   type BranchOverviewCalendarDay,
   type BranchOverviewWeek,
 } from "./branch-overview-weekly";
-import {
-  compactChartNumber,
-  responsiveTooltipStyle,
-  truncateChartLabel,
-} from "./chart-format";
+import { compactChartNumber, responsiveTooltipStyle, truncateChartLabel } from "./chart-format";
+import { IntegerInput } from "./integer-input";
+import { normalizeIntegerInput } from "./integer-input-value";
+import { FilterField, PageToolbar, StatStrip } from "./page-ui";
 import { useReportingAutoRefresh } from "./use-reporting-auto-refresh";
 
 type BranchOption = Readonly<{
@@ -58,9 +57,9 @@ type ApiPayload = Readonly<{
   error?: Readonly<{ message?: unknown }>;
 }>;
 
-const IDENTITY_WIDTH = 280;
-const DAY_WIDTH = 136;
-const TOTAL_WIDTH = 260;
+const IDENTITY_WIDTH = 196;
+const DAY_WIDTH = 118;
+const TOTAL_WIDTH = 200;
 const weekdayLabels = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"] as const;
 
 const employmentCategoryLabels = {
@@ -358,7 +357,7 @@ export function BranchOverviewWorkspace({
       if (edits.length > 1) {
         setMessage(
           savedCount === results.length
-            ? `Đã lưu ${savedCount} ngày từ vùng paste.`
+            ? `Đã lưu ${savedCount} ngày từ vùng đã dán.`
             : `Đã lưu ${savedCount}/${results.length} ngày; kiểm tra các ô báo lỗi.`,
         );
       }
@@ -421,7 +420,7 @@ export function BranchOverviewWorkspace({
     for (let rowOffset = 0; rowOffset < matrix.length; rowOffset += 1) {
       const targetRow = rowsRef.current[startRow + rowOffset];
       if (!targetRow) {
-        setMessage("Vùng paste vượt quá số nhân viên đang hiển thị.");
+        setMessage("Vùng dán vượt quá số nhân viên đang hiển thị.");
         return;
       }
       const clipboardRow = matrix[rowOffset]!;
@@ -430,18 +429,18 @@ export function BranchOverviewWorkspace({
         const dayIndex = Math.floor(flatColumn / 2);
         const metric: EditableMetric = flatColumn % 2 === 0 ? "revenueAmount" : "actualLiveMinutes";
         const targetDay = targetRow.days[dayIndex];
-        const value = clipboardRow[columnOffset]!.trim();
+        const value = normalizeIntegerInput(clipboardRow[columnOffset]!);
         if (!targetDay) {
-          setMessage("Vùng paste vượt quá số ngày trong tháng.");
+          setMessage("Vùng dán vượt quá số ngày trong tháng.");
           return;
         }
         if (targetDay.archivedAt) {
-          setMessage(`Không thể paste vào attendance đã lưu trữ ngày ${targetDay.businessDate}.`);
+          setMessage(`Không thể dán vào ngày đã lưu trữ ${shortDate(targetDay.businessDate)}.`);
           return;
         }
         if (!/^\d+$/.test(value)) {
           setMessage(
-            `Ô ${targetDay.businessDate} của ${targetRow.staff.fullName} phải là số nguyên không âm.`,
+            `Ô ${shortDate(targetDay.businessDate)} của ${targetRow.staff.fullName} phải là số nguyên không âm.`,
           );
           return;
         }
@@ -468,7 +467,7 @@ export function BranchOverviewWorkspace({
       }
     }
     if (grouped.size > 200) {
-      setMessage("Mỗi lần paste tối đa 200 ngày nhân viên; hãy chia vùng dữ liệu nhỏ hơn.");
+      setMessage("Mỗi lần dán tối đa 200 ngày nhân viên; hãy chia vùng dữ liệu nhỏ hơn.");
       return;
     }
     for (const key of grouped.keys()) {
@@ -486,7 +485,7 @@ export function BranchOverviewWorkspace({
         message: null,
       }));
     }
-    setMessage(`Đang lưu ${localChanges.length} ô đã paste…`);
+    setMessage(`Đang lưu ${localChanges.length} ô đã dán…`);
     void saveEdits([...grouped.values()]);
   }
 
@@ -546,11 +545,8 @@ export function BranchOverviewWorkspace({
     name: row.staff.streamingAlias || row.staff.fullName,
     coinThousands: coinThousands(row.totals.revenueAmount),
   }));
-  const selectedChartWeek =
-    weeks.find((week) => week.weekNo === chartWeekNo) ?? weeks[0] ?? null;
-  const selectedWeekDates = new Set(
-    selectedChartWeek?.days.map((day) => day.businessDate) ?? [],
-  );
+  const selectedChartWeek = weeks.find((week) => week.weekNo === chartWeekNo) ?? weeks[0] ?? null;
+  const selectedWeekDates = new Set(selectedChartWeek?.days.map((day) => day.businessDate) ?? []);
   const weeklyChartData = rows.map((row) => {
     const totals = overviewTotals(
       row.days.filter((day) => selectedWeekDates.has(day.businessDate)),
@@ -561,9 +557,7 @@ export function BranchOverviewWorkspace({
     };
   });
   const selectedWeekTotals = overviewTotals(
-    rows.flatMap((row) =>
-      row.days.filter((day) => selectedWeekDates.has(day.businessDate)),
-    ),
+    rows.flatMap((row) => row.days.filter((day) => selectedWeekDates.has(day.businessDate))),
   );
 
   function renderWeek(week: BranchOverviewWeek) {
@@ -578,15 +572,11 @@ export function BranchOverviewWorkspace({
         key={week.weekNo}
       >
         <div className="mb-2 flex items-center justify-between gap-3">
-          <h3
-            className="font-semibold text-slate-900"
-            id={`overview-week-title-${week.weekNo}`}
-          >
+          <h3 className="text-lg font-semibold" id={`overview-week-title-${week.weekNo}`}>
             Tuần {week.weekNo} · {shortDate(week.from)}–{shortDate(week.to)}
           </h3>
-          <span className="text-xs text-slate-500">{week.days.length} ngày trong tháng</span>
         </div>
-        <div className="overflow-x-auto rounded-xl border border-slate-200">
+        <div className="overflow-x-auto border-t-2 border-brand-700">
           <div className="grid min-w-full" style={gridStyle}>
             <IdentityHeader />
             {week.days.map((day) => (
@@ -617,31 +607,29 @@ export function BranchOverviewWorkspace({
                   if (!day || dayIndex < 0) return null;
                   return (
                     <div
-                      className="relative grid min-h-28 grid-rows-2 border-r border-slate-300"
+                      className={`grid content-center gap-1 border-r border-slate-200 py-1.5 ${
+                        calendarDay.dayOfWeek === 0 ? "bg-slate-100" : ""
+                      }`}
                       data-business-date={day.businessDate}
                       key={day.businessDate}
                     >
                       {isGeneralManager ? (
                         <>
-                          <div className="flex items-center border-b border-slate-200 px-2 py-1">
+                          <div className="px-1.5">
                             <MetricInput
                               ariaLabel={`Số xu ${row.staff.staffCode} ${day.businessDate}`}
                               disabled={Boolean(day.archivedAt) || day.saveState === "saving"}
                               onChange={(value) =>
-                                updateMetric(
-                                  row.staff.id,
-                                  day.businessDate,
-                                  "revenueAmount",
-                                  value,
-                                )
+                                updateMetric(row.staff.id, day.businessDate, "revenueAmount", value)
                               }
                               onKeyDown={(event) => moveFocus(event, rowIndex, dayIndex, 0)}
                               onPaste={(event) => pasteCells(event, rowIndex, dayIndex, 0)}
+                              changed={day.dirtyRevenue}
                               cellId={cellId(row.staff.id, day.businessDate, 0)}
                               value={day.revenueAmount}
                             />
                           </div>
-                          <div className="flex items-center px-2 pt-1 pb-4">
+                          <div className="px-1.5">
                             <MetricInput
                               ariaLabel={`Live phút ${row.staff.staffCode} ${day.businessDate}`}
                               disabled={Boolean(day.archivedAt) || day.saveState === "saving"}
@@ -655,25 +643,32 @@ export function BranchOverviewWorkspace({
                               }
                               onKeyDown={(event) => moveFocus(event, rowIndex, dayIndex, 1)}
                               onPaste={(event) => pasteCells(event, rowIndex, dayIndex, 1)}
+                              changed={day.dirtyLive}
                               cellId={cellId(row.staff.id, day.businessDate, 1)}
                               value={String(day.actualLiveMinutes)}
                             />
                           </div>
-                          <div className="absolute inset-x-1 bottom-0.5 truncate text-center text-[10px]">
-                            <SaveBadge day={day} />
-                          </div>
+                          {saveProblem(day) ? (
+                            <p
+                              className="px-1 text-center text-xs font-medium text-rose-700"
+                              role="alert"
+                              title={day.message ?? undefined}
+                            >
+                              {saveProblem(day)}
+                            </p>
+                          ) : null}
                         </>
                       ) : (
                         <>
                           <span
                             aria-label={`Số xu ${row.staff.staffCode} ${day.businessDate}`}
-                            className="flex items-center justify-end border-b border-slate-200 px-2 text-xs font-medium"
+                            className="px-2 text-right text-sm font-medium"
                           >
                             {money(day.revenueAmount)}
                           </span>
                           <span
                             aria-label={`Live ${row.staff.staffCode} ${day.businessDate}`}
-                            className="flex items-center justify-center px-2 text-xs"
+                            className="px-2 text-right text-[0.8125rem] text-slate-500"
                           >
                             {duration(day.actualLiveMinutes)}
                           </span>
@@ -698,39 +693,47 @@ export function BranchOverviewWorkspace({
 
   if (branches.length === 0) {
     return (
-      <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
-        <h2 className="text-xl font-semibold">Tổng quan cơ sở</h2>
+      <section className="min-w-0">
+        <h1 className="text-[1.75rem] font-bold leading-10 tracking-tight">Tổng quan cơ sở</h1>
         <p className="mt-3 text-sm text-slate-500">Chưa có cơ sở trong phạm vi truy cập.</p>
       </section>
     );
   }
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h2 className="text-xl font-semibold">Bảng tổng quan cơ sở</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Tổng hợp trực tiếp số xu và thời gian Live theo ngày
-          </p>
-        </div>
-        {isGeneralManager ? (
-          <a
-            className="rounded-lg bg-emerald-700 px-4 py-2 text-sm font-medium text-white"
-            href={`/api/exports/branch-monthly-overview?${exportQuery}`}
-          >
-            Xuất XLSX
-          </a>
-        ) : (
-          <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-600">
-            Chỉ xem
-          </span>
-        )}
-      </div>
-
-      <div className="mt-5 grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <label className="grid gap-1 text-sm">
-          Cơ sở
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          <>
+            <span aria-live="polite" className="text-sm text-slate-500">
+              {hasPendingEdits ? "Đang lưu thay đổi…" : isGeneralManager ? "Tự lưu khi nhập" : ""}
+            </span>
+            <Button
+              disabled={loading || hasPendingEdits}
+              onClick={() => void load()}
+              title="Số liệu tự cập nhật mỗi 30 giây, không ghi đè ô đang sửa"
+              type="button"
+              variant="secondary"
+            >
+              {loading ? "Đang cập nhật…" : "Cập nhật ngay"}
+            </Button>
+            {isGeneralManager ? (
+              <a
+                className={buttonClassName({ variant: "secondary" })}
+                href={`/api/exports/branch-monthly-overview?${exportQuery}`}
+              >
+                Tải Excel
+              </a>
+            ) : (
+              <span className="rounded-full bg-slate-100 px-3 py-1 text-[0.8125rem] font-semibold text-slate-600">
+                Chỉ xem
+              </span>
+            )}
+          </>
+        }
+        title="Tổng quan cơ sở"
+      >
+        <FilterField label="Cơ sở">
           <select
             aria-label="Cơ sở tổng quan"
             disabled={!isGeneralManager && branches.length === 1}
@@ -743,18 +746,16 @@ export function BranchOverviewWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Tháng
+        </FilterField>
+        <FilterField label="Tháng">
           <input
             aria-label="Tháng tổng quan cơ sở"
             onChange={(event) => setMonth(event.target.value)}
             type="month"
             value={month}
           />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Trạng thái
+        </FilterField>
+        <FilterField label="Trạng thái">
           <select
             aria-label="Lọc trạng thái nhân viên"
             onChange={(event) => setEmploymentStatus(event.target.value)}
@@ -767,9 +768,8 @@ export function BranchOverviewWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Loại nhân sự
+        </FilterField>
+        <FilterField label="Loại nhân sự">
           <select
             aria-label="Lọc loại nhân sự"
             onChange={(event) => setEmploymentCategory(event.target.value)}
@@ -782,9 +782,8 @@ export function BranchOverviewWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Cấp bậc
+        </FilterField>
+        <FilterField label="Cấp bậc">
           <select
             aria-label="Lọc cấp bậc"
             onChange={(event) => setLevelId(event.target.value)}
@@ -797,17 +796,16 @@ export function BranchOverviewWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Tìm nhân viên
+        </FilterField>
+        <FilterField label="Tìm nhân viên">
           <input
             aria-label="Tìm nhân viên tổng quan"
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Tên, mã, alias"
+            placeholder="Tên, mã, kênh"
             value={search}
           />
-        </label>
-      </div>
+        </FilterField>
+      </PageToolbar>
       {message ? (
         <p aria-live="polite" className="mt-3 text-sm text-slate-600">
           {message}
@@ -828,13 +826,18 @@ export function BranchOverviewWorkspace({
         </div>
       ) : (
         <>
-          <div className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            <SummaryCard label="Tổng xu cơ sở" value={`${money(visibleTotals.revenueAmount)} xu`} />
-            <SummaryCard label="Tổng công" value={visibleTotals.workUnits} />
-            <SummaryCard label="Tổng Live" value={duration(visibleTotals.actualLiveMinutes)} />
-            <SummaryCard label="Tăng ca" value={duration(visibleTotals.overtimeMinutes)} />
-            <SummaryCard label="Tiền phạt" value={`${money(visibleTotals.penaltyAmount)} ₫`} />
-          </div>
+          <StatStrip
+            items={[
+              { label: "Tổng xu", value: `${money(visibleTotals.revenueAmount)} xu` },
+              {
+                label: "Tổng công",
+                value: Number(visibleTotals.workUnits).toLocaleString("vi-VN"),
+              },
+              { label: "Live", value: duration(visibleTotals.actualLiveMinutes) },
+              { label: "Tăng ca", value: duration(visibleTotals.overtimeMinutes) },
+              { label: "Tiền phạt", value: `${money(visibleTotals.penaltyAmount)} ₫` },
+            ]}
+          />
 
           {rows.length === 0 ? (
             <div className="mt-6 rounded-xl bg-slate-50 p-8 text-center text-slate-500">
@@ -842,13 +845,10 @@ export function BranchOverviewWorkspace({
             </div>
           ) : (
             <>
-              <div
-                className="mt-6 hidden space-y-6 lg:block"
-                data-testid="overview-week-list"
-              >
+              <div className="mt-6 hidden space-y-6 lg:block" data-testid="overview-week-list">
                 {isGeneralManager ? (
-                  <p className="text-xs text-slate-500">
-                    Có thể paste vùng TSV từ Excel; toàn bộ vùng được kiểm tra trước khi lưu.
+                  <p className="text-sm text-slate-500">
+                    Ô trên là số xu, ô dưới là số phút Live. Có thể dán cả vùng chép từ Excel.
                   </p>
                 ) : null}
                 {weeks.map(renderWeek)}
@@ -857,14 +857,14 @@ export function BranchOverviewWorkspace({
               <div className="mt-6 space-y-3 lg:hidden">
                 <p className="text-xs text-slate-500">
                   {isGeneralManager
-                    ? "Chế độ mobile chỉ đọc; dùng desktop để chỉnh sửa nhiều ô."
+                    ? "Trên điện thoại chỉ xem được. Hãy dùng máy tính để sửa."
                     : "Báo cáo chỉ đọc trong phạm vi cơ sở được phân công."}
                 </p>
                 {rows.map((row) => (
                   <article className="rounded-xl border border-slate-200 p-4" key={row.staff.id}>
                     <h3 className="font-semibold">{row.staff.fullName}</h3>
                     <p className="text-sm text-slate-500">
-                      {row.staff.staffCode} · {row.staff.streamingAlias || "Chưa có alias"} ·{" "}
+                      {row.staff.staffCode} · {row.staff.streamingAlias || "Chưa có kênh"} ·{" "}
                       {row.staff.performanceLevel?.name ?? "Chưa xếp hạng"}
                     </p>
                     <div className="mt-3 grid grid-cols-2 gap-2 text-sm">
@@ -877,24 +877,19 @@ export function BranchOverviewWorkspace({
                 ))}
               </div>
 
-              <div className="mt-8 grid gap-4 xl:grid-cols-2">
+              <div className="mt-8 grid gap-x-10 gap-y-7 xl:grid-cols-2">
                 <div
-                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200 p-4"
+                  className="min-w-0 overflow-hidden border-t-2 border-brand-700 pt-3"
                   data-testid="monthly-revenue-chart"
                 >
                   <h3 className="break-words font-semibold [overflow-wrap:anywhere]">
                     Tổng xu theo nhân viên
                   </h3>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Cả tháng · đơn vị biểu đồ là nghìn xu.
-                  </p>
+                  <p className="mt-1 text-xs text-slate-500">Cả tháng, tính theo nghìn xu.</p>
                   <div className="mt-4 h-80 min-w-0 overflow-hidden">
                     <ResponsiveContainer height="100%" width="100%">
-                      <BarChart
-                        data={chartData}
-                        margin={{ top: 8, right: 8, bottom: 20, left: 8 }}
-                      >
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                      <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 20, left: 8 }}>
+                        <CartesianGrid stroke="#dfe7da" vertical={false} />
                         <XAxis
                           dataKey="name"
                           height={48}
@@ -915,9 +910,9 @@ export function BranchOverviewWorkspace({
                         />
                         <Bar
                           dataKey="coinThousands"
-                          fill="#0284c7"
+                          fill="#238a0c"
                           name="Tổng xu tháng (nghìn xu)"
-                          radius={[6, 6, 0, 0]}
+                          maxBarSize={56}
                         />
                       </BarChart>
                     </ResponsiveContainer>
@@ -925,7 +920,7 @@ export function BranchOverviewWorkspace({
                 </div>
 
                 <div
-                  className="min-w-0 overflow-hidden rounded-xl border border-slate-200 p-4"
+                  className="min-w-0 overflow-hidden border-t-2 border-brand-700 pt-3"
                   data-testid="weekly-revenue-chart"
                 >
                   <div className="flex flex-wrap items-start justify-between gap-3">
@@ -941,7 +936,7 @@ export function BranchOverviewWorkspace({
                     </div>
                     <div
                       aria-label="Chọn tuần biểu đồ xu"
-                      className="flex flex-wrap gap-1"
+                      className="flex flex-wrap gap-1 p-px"
                       role="group"
                     >
                       {weeks.map((week) => {
@@ -951,8 +946,8 @@ export function BranchOverviewWorkspace({
                             aria-pressed={selected}
                             className={
                               selected
-                                ? "rounded-md bg-sky-700 px-2.5 py-1 text-xs font-semibold text-white"
-                                : "rounded-md bg-white px-2.5 py-1 text-xs font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50"
+                                ? "rounded-md bg-brand-700 px-3 py-2 text-[0.8125rem] font-semibold text-white"
+                                : "rounded-md bg-white px-3 py-2 text-[0.8125rem] font-medium text-slate-700 ring-1 ring-slate-300 hover:bg-slate-50"
                             }
                             key={week.weekNo}
                             onClick={() => setChartWeekNo(week.weekNo)}
@@ -970,7 +965,7 @@ export function BranchOverviewWorkspace({
                         data={weeklyChartData}
                         margin={{ top: 8, right: 8, bottom: 20, left: 8 }}
                       >
-                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                        <CartesianGrid stroke="#dfe7da" vertical={false} />
                         <XAxis
                           dataKey="name"
                           height={48}
@@ -991,9 +986,9 @@ export function BranchOverviewWorkspace({
                         />
                         <Bar
                           dataKey="coinThousands"
-                          fill="#0f766e"
+                          fill="#238a0c"
                           name={`Tuần ${selectedChartWeek?.weekNo ?? ""} (nghìn xu)`}
-                          radius={[6, 6, 0, 0]}
+                          maxBarSize={56}
                         />
                       </BarChart>
                     </ResponsiveContainer>
@@ -1004,19 +999,6 @@ export function BranchOverviewWorkspace({
           )}
         </>
       )}
-      <Button
-        className="mt-4"
-        disabled={loading || hasPendingEdits}
-        onClick={() => void load()}
-        type="button"
-        variant="secondary"
-      >
-        {hasPendingEdits ? "Lưu xong để cập nhật" : "Cập nhật dữ liệu nguồn"}
-      </Button>
-      <p className="mt-2 text-xs text-slate-500">
-        Tự động đồng bộ khi quay lại trang và mỗi 30 giây. Hệ thống không ghi đè ô đang sửa hoặc
-        đang chờ lưu.
-      </p>
     </section>
   );
 }
@@ -1039,34 +1021,23 @@ function savedDay(day: EditableDay, attendance: AttendanceRecordDto): EditableDa
   };
 }
 
-function SummaryCard({ label, value }: Readonly<{ label: string; value: string }>) {
-  return (
-    <div className="min-w-0 rounded-xl bg-slate-50 p-4 [overflow-wrap:anywhere]">
-      <p className="break-words text-xs text-slate-500">{label}</p>
-      <p className="mt-1 break-words text-lg font-semibold">{value}</p>
-    </div>
-  );
-}
-
 function IdentityHeader() {
   return (
-    <div className="sticky left-0 z-50 flex h-24 items-center border-r border-slate-300 bg-slate-100 px-3 text-xs font-semibold shadow-[4px_0_6px_-5px_rgba(15,23,42,0.45)]">
-      Thông tin nhân viên
+    <div className="sticky left-0 z-20 flex h-10 items-center border-b border-slate-300 bg-white px-2 text-[0.8125rem] font-semibold text-slate-500">
+      Nhân viên
     </div>
   );
 }
 
 function DayHeader({ day }: Readonly<{ day: BranchOverviewCalendarDay }>) {
   return (
-    <div className="h-24 border-r border-slate-300 bg-sky-50">
-      <div className="flex h-10 items-center justify-center border-b border-slate-200 px-2 text-center text-xs font-semibold text-sky-900">
-        {shortDate(day.businessDate)}
-        <span className="ml-1 text-slate-500">{weekdayLabels[day.dayOfWeek]}</span>
-      </div>
-      <div className="grid h-14 grid-rows-2 text-center text-xs text-slate-600">
-        <span className="flex items-center justify-center border-b border-slate-200 px-1">Xu</span>
-        <span className="flex items-center justify-center px-1">Live</span>
-      </div>
+    <div
+      className={`flex h-10 items-center justify-end gap-1.5 border-r border-b border-r-slate-200 border-b-slate-300 px-2 text-[0.8125rem] font-semibold ${
+        day.dayOfWeek === 0 ? "bg-slate-100" : "bg-white"
+      }`}
+    >
+      <span className="font-normal text-slate-500">{weekdayLabels[day.dayOfWeek]}</span>
+      {shortDate(day.businessDate)}
     </div>
   );
 }
@@ -1074,22 +1045,14 @@ function DayHeader({ day }: Readonly<{ day: BranchOverviewCalendarDay }>) {
 function IdentityCell({ row, weekNo }: Readonly<{ row: EditableRow; weekNo: number }>) {
   return (
     <div
-      className="sticky left-0 z-20 flex min-h-28 flex-col justify-center border-r border-slate-300 bg-white px-3 py-2 text-xs shadow-[4px_0_6px_-5px_rgba(15,23,42,0.35)]"
+      className="sticky left-0 z-10 flex min-h-[4.75rem] min-w-0 flex-col justify-center border-r border-slate-200 bg-white px-2 py-1.5 text-xs"
       data-testid={`overview-identity-${weekNo}-${row.staff.id}`}
     >
-      <div className="flex items-start justify-between gap-2">
-        <strong className="min-w-0 truncate text-sm">{row.staff.fullName}</strong>
-        <span className="shrink-0 font-mono text-[11px] text-slate-500">
-          {row.staff.staffCode}
-        </span>
-      </div>
-      <span className="mt-1 truncate text-slate-600">
-        ACC: {row.staff.streamingAlias || "Chưa có"}
-      </span>
-      <span className="mt-1 text-slate-500">
-        {employmentCategoryLabels[row.staff.employmentCategory]} ·{" "}
-        {employmentStatusLabels[row.staff.employmentStatus]} ·{" "}
-        {row.staff.performanceLevel?.name ?? "Chưa xếp hạng"}
+      <strong className="break-words text-sm leading-5">{row.staff.fullName}</strong>
+      <span className="truncate text-slate-500">
+        {row.staff.streamingAlias
+          ? `${row.staff.staffCode}, ${row.staff.streamingAlias}`
+          : row.staff.staffCode}
       </span>
     </div>
   );
@@ -1097,7 +1060,7 @@ function IdentityCell({ row, weekNo }: Readonly<{ row: EditableRow; weekNo: numb
 
 function TotalsHeader() {
   return (
-    <div className="sticky right-0 z-50 flex h-24 items-center justify-center border-l border-slate-300 bg-slate-100 px-3 text-center text-xs font-semibold shadow-[-4px_0_6px_-5px_rgba(15,23,42,0.45)]">
+    <div className="sticky right-0 z-20 flex h-10 items-center border-b border-slate-300 bg-brand-50 px-3 text-[0.8125rem] font-semibold">
       Tổng tuần
     </div>
   );
@@ -1117,10 +1080,10 @@ function TotalsCell({
   return (
     <div
       aria-label={`Tổng tuần ${weekNo} ${staffCode}`}
-      className="sticky right-0 z-20 grid min-h-28 grid-cols-2 content-center gap-x-3 gap-y-1 border-l border-slate-300 bg-white px-3 py-2 text-xs shadow-[-4px_0_6px_-5px_rgba(15,23,42,0.35)]"
+      className="sticky right-0 z-10 grid min-h-[4.75rem] grid-cols-2 content-center gap-x-3 gap-y-0.5 bg-brand-50 px-3 py-1.5 text-xs"
       data-testid={`overview-total-${weekNo}-${staffId}`}
     >
-      <span className="col-span-2 flex justify-between gap-2 font-semibold">
+      <span className="col-span-2 flex justify-between gap-2 text-sm font-semibold">
         <span className="text-slate-500">Xu</span>
         <span>{money(totals.revenueAmount)}</span>
       </span>
@@ -1136,7 +1099,7 @@ function TotalsCell({
         <span className="text-slate-500">Tăng ca </span>
         {duration(totals.overtimeMinutes)}
       </span>
-      <span className="text-rose-700">
+      <span className={totals.penaltyAmount === "0" ? "" : "text-rose-700"}>
         <span className="text-slate-500">Phạt </span>
         {money(totals.penaltyAmount)}
       </span>
@@ -1147,6 +1110,7 @@ function TotalsCell({
 function MetricInput({
   ariaLabel,
   cellId,
+  changed,
   disabled,
   onChange,
   onKeyDown,
@@ -1155,6 +1119,7 @@ function MetricInput({
 }: Readonly<{
   ariaLabel: string;
   cellId: string;
+  changed: boolean;
   disabled: boolean;
   onChange: (value: string) => void;
   onKeyDown: (event: KeyboardEvent<HTMLInputElement>) => void;
@@ -1162,43 +1127,24 @@ function MetricInput({
   value: string;
 }>) {
   return (
-    <input
+    <IntegerInput
       aria-label={ariaLabel}
-      className="w-full min-w-0 px-1 text-right text-xs"
+      className={`w-full min-w-0 !px-1.5 !py-0.5 text-right text-[0.8125rem] ${
+        changed ? "!border-[#d9b93f] !bg-[#fff3c9]" : "!border-slate-200 !bg-transparent"
+      }`}
       disabled={disabled}
       id={cellId}
-      inputMode="numeric"
-      min="0"
-      onChange={(event) => onChange(event.target.value)}
       onKeyDown={onKeyDown}
       onPaste={onPaste}
-      step="1"
-      type="number"
+      onValueChange={onChange}
       value={value}
     />
   );
 }
 
-function SaveBadge({ day }: Readonly<{ day: EditableDay }>) {
-  if (day.archivedAt) return <span className="text-slate-400">Đã lưu trữ</span>;
-  const labels: Record<SaveState, string> = {
-    idle: day.attendanceId ? `v${day.version}` : "Chưa có record",
-    dirty: "Chờ lưu",
-    saving: "Đang lưu…",
-    saved: "Đã lưu",
-    conflict: "Xung đột — tải lại",
-    error: "Lỗi lưu",
-  };
-  return (
-    <span
-      className={
-        day.saveState === "conflict" || day.saveState === "error"
-          ? "font-medium text-rose-700"
-          : "text-slate-500"
-      }
-      title={day.message ?? undefined}
-    >
-      {labels[day.saveState]}
-    </span>
-  );
+/** Chỉ hiện chữ khi cần người dùng xử lý; ô chờ lưu đã được tô vàng. */
+function saveProblem(day: EditableDay): string | null {
+  if (day.archivedAt) return "Đã lưu trữ";
+  if (day.saveState === "conflict") return "Xung đột, hãy cập nhật";
+  return day.saveState === "error" ? "Lỗi lưu" : null;
 }

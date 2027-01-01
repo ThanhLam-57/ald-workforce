@@ -47,6 +47,7 @@ enum RuleSetType {
   MONTHLY_LEVEL_RULES
   SALARY_RULES
   KPI_TEMPLATE
+  BRANCH_SALES_KPI_POLICY
 }
 
 enum RuleManagementMode {
@@ -143,6 +144,23 @@ enum ManagerKpiEvaluationStatus {
   PUBLISHED
 }
 
+enum BranchSalesKpiPlanStatus {
+  DRAFT
+  PUBLISHED
+  SUPERSEDED
+}
+
+enum BranchSalesKpiTargetInputSource {
+  PREVIOUS_CLOSED_RESULT
+  MANUAL_BASELINE
+  MANUAL_TARGET
+}
+
+enum BranchSalesKpiResultStatus {
+  CLOSED
+  SUPERSEDED
+}
+
 enum ImportTemplate {
   BRANCHES
   STAFF
@@ -235,6 +253,9 @@ model Company {
   staffEmploymentHistories     StaffEmploymentHistory[]
   managerKpiEvaluations        ManagerKpiEvaluation[]
   managerKpiLines              ManagerKpiCriterionLine[]
+  branchSalesKpiPlans          BranchSalesKpiPlan[]
+  branchSalesKpiTargets        BranchSalesKpiTarget[]
+  branchSalesKpiResults        BranchSalesKpiResult[]
   importJobs                   ImportJob[]
   importErrors                 ImportError[]
   dataExportJobs               DataExportJob[]
@@ -271,6 +292,8 @@ model Branch {
   payrollExportJobs         PayrollExportJob[]
   payrollDownloadLogs       PayrollDownloadLog[]
   managerKpiEvaluations     ManagerKpiEvaluation[]
+  branchSalesKpiTargets     BranchSalesKpiTarget[]
+  branchSalesKpiResults     BranchSalesKpiResult[]
   importJobs                ImportJob[]
   dataExportJobs            DataExportJob[]
   auditLogs                 AuditLog[]
@@ -325,6 +348,7 @@ model StaffMember {
   identityDocuments         StaffIdentityDocument[]
   bankQrDocuments           StaffBankQrDocument[]
   managerKpiEvaluations     ManagerKpiEvaluation[]     @relation("ManagerKpiTarget")
+  responsibleKpiTargets     BranchSalesKpiTarget[]     @relation("BranchSalesKpiResponsibleManager")
   attendanceMachineImports  ImportJob[]                @relation("AttendanceMachineImportTarget")
 
   @@unique([companyId, staffCode])
@@ -372,9 +396,9 @@ model User {
   violationsCreated          Violation[]                @relation("ViolationCreatedBy")
   violationsCancelled        Violation[]                @relation("ViolationCancelledBy")
   evidenceCreated            EvidenceObject[]           @relation("EvidenceCreatedBy")
-  staffWorkSchedulesCreated  StaffWorkSchedule[]         @relation("StaffWorkScheduleCreatedBy")
-  staffIdentityDocsCreated   StaffIdentityDocument[]     @relation("StaffIdentityDocumentCreatedBy")
-  staffBankQrDocsCreated     StaffBankQrDocument[]       @relation("StaffBankQrDocumentCreatedBy")
+  staffWorkSchedulesCreated  StaffWorkSchedule[]        @relation("StaffWorkScheduleCreatedBy")
+  staffIdentityDocsCreated   StaffIdentityDocument[]    @relation("StaffIdentityDocumentCreatedBy")
+  staffBankQrDocsCreated     StaffBankQrDocument[]      @relation("StaffBankQrDocumentCreatedBy")
   levelHistoriesCreated      LevelHistory[]             @relation("LevelHistoryCreatedBy")
   levelProposalsDecided      LevelProposal[]            @relation("LevelProposalDecidedBy")
   payrollPeriodsCreated      PayrollPeriod[]            @relation("PayrollPeriodCreatedBy")
@@ -390,6 +414,16 @@ model User {
   employmentHistoriesCreated StaffEmploymentHistory[]   @relation("EmploymentHistoryCreatedBy")
   managerKpiCreated          ManagerKpiEvaluation[]     @relation("ManagerKpiCreatedBy")
   managerKpiPublished        ManagerKpiEvaluation[]     @relation("ManagerKpiPublishedBy")
+  branchKpiPlansCreated      BranchSalesKpiPlan[]       @relation("BranchSalesKpiPlanCreatedBy")
+  branchKpiPlansPublished    BranchSalesKpiPlan[]       @relation("BranchSalesKpiPlanPublishedBy")
+  branchKpiPlansSuperseded   BranchSalesKpiPlan[]       @relation("BranchSalesKpiPlanSupersededBy")
+  branchKpiTargetsCreated    BranchSalesKpiTarget[]     @relation("BranchSalesKpiTargetCreatedBy")
+  branchKpiTargetsUpdated    BranchSalesKpiTarget[]     @relation("BranchSalesKpiTargetUpdatedBy")
+  branchKpiBaselinesEntered  BranchSalesKpiTarget[]     @relation("BranchSalesKpiBaselineEnteredBy")
+  branchKpiTargetsOverridden BranchSalesKpiTarget[]     @relation("BranchSalesKpiTargetOverriddenBy")
+  branchKpiResultsOverridden BranchSalesKpiResult[]     @relation("BranchSalesKpiResultOverriddenBy")
+  branchKpiResultsClosed     BranchSalesKpiResult[]     @relation("BranchSalesKpiResultClosedBy")
+  branchKpiResultsSuperseded BranchSalesKpiResult[]     @relation("BranchSalesKpiResultSupersededBy")
   importJobsRequested        ImportJob[]                @relation("ImportRequestedBy")
   dataExportsRequested       DataExportJob[]            @relation("DataExportRequestedBy")
 
@@ -470,21 +504,21 @@ model Verification {
 }
 
 model BranchAssignment {
-  id             String         @id @default(uuid()) @db.Uuid
-  companyId      String         @db.Uuid
-  branchId       String         @db.Uuid
-  staffId        String         @db.Uuid
-  assignmentType AssignmentType @default(MEMBER)
+  id                    String         @id @default(uuid()) @db.Uuid
+  companyId             String         @db.Uuid
+  branchId              String         @db.Uuid
+  staffId               String         @db.Uuid
+  assignmentType        AssignmentType @default(MEMBER)
   attendanceMachineCode String?
-  effectiveFrom  DateTime       @db.Date
-  effectiveTo    DateTime?      @db.Date
-  version        Int            @default(1)
-  archivedAt     DateTime?      @db.Timestamptz(3)
-  createdAt      DateTime       @default(now()) @db.Timestamptz(3)
-  updatedAt      DateTime       @updatedAt @db.Timestamptz(3)
-  company        Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  branch         Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  staff          StaffMember    @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  effectiveFrom         DateTime       @db.Date
+  effectiveTo           DateTime?      @db.Date
+  version               Int            @default(1)
+  archivedAt            DateTime?      @db.Timestamptz(3)
+  createdAt             DateTime       @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime       @updatedAt @db.Timestamptz(3)
+  company               Company        @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branch                Branch         @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  staff                 StaffMember    @relation(fields: [staffId], references: [id], onDelete: Restrict)
 
   @@index([companyId, branchId, effectiveFrom, effectiveTo])
   @@index([companyId, staffId, effectiveFrom, effectiveTo])
@@ -563,32 +597,32 @@ model LevelProposal {
 }
 
 model AttendanceDay {
-  id              String           @id @default(uuid()) @db.Uuid
-  companyId       String           @db.Uuid
-  branchId        String           @db.Uuid
-  staffId         String           @db.Uuid
-  businessDate    DateTime         @db.Date
-  checkInAt       DateTime?        @db.Timestamptz(3)
-  checkOutAt      DateTime?        @db.Timestamptz(3)
-  spansNextDay    Boolean          @default(false)
-  workUnits       Decimal          @default(0) @db.Decimal(6, 2)
-  overtimeMinutes Int              @default(0)
+  id                    String           @id @default(uuid()) @db.Uuid
+  companyId             String           @db.Uuid
+  branchId              String           @db.Uuid
+  staffId               String           @db.Uuid
+  businessDate          DateTime         @db.Date
+  checkInAt             DateTime?        @db.Timestamptz(3)
+  checkOutAt            DateTime?        @db.Timestamptz(3)
+  spansNextDay          Boolean          @default(false)
+  workUnits             Decimal          @default(0) @db.Decimal(6, 2)
+  overtimeMinutes       Int              @default(0)
   penaltyOverrideAmount BigInt?
-  note            String?
-  status          AttendanceStatus @default(DRAFT)
-  version         Int              @default(1)
-  archivedAt      DateTime?        @db.Timestamptz(3)
-  createdByUserId String           @db.Uuid
-  updatedByUserId String           @db.Uuid
-  createdAt       DateTime         @default(now()) @db.Timestamptz(3)
-  updatedAt       DateTime         @updatedAt @db.Timestamptz(3)
-  company         Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
-  branch          Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  staff           StaffMember      @relation(fields: [staffId], references: [id], onDelete: Restrict)
-  createdBy       User             @relation("AttendanceCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  updatedBy       User             @relation("AttendanceUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
-  liveMetric      LiveDailyMetric?
-  violations      Violation[]
+  note                  String?
+  status                AttendanceStatus @default(DRAFT)
+  version               Int              @default(1)
+  archivedAt            DateTime?        @db.Timestamptz(3)
+  createdByUserId       String           @db.Uuid
+  updatedByUserId       String           @db.Uuid
+  createdAt             DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt             DateTime         @updatedAt @db.Timestamptz(3)
+  company               Company          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branch                Branch           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  staff                 StaffMember      @relation(fields: [staffId], references: [id], onDelete: Restrict)
+  createdBy             User             @relation("AttendanceCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  updatedBy             User             @relation("AttendanceUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+  liveMetric            LiveDailyMetric?
+  violations            Violation[]
 
   @@unique([companyId, staffId, businessDate], map: "attendance_days_company_staff_date_key")
   @@index([companyId, branchId, businessDate], map: "attendance_days_company_branch_date_idx")
@@ -666,6 +700,8 @@ model RuleVersion {
   levelProposals        LevelProposal[]
   payrollLines          PayrollLine[]
   managerKpiEvaluations ManagerKpiEvaluation[]
+  branchSalesKpiPlans   BranchSalesKpiPlan[]
+  branchSalesKpiResults BranchSalesKpiResult[]
 
   @@unique([ruleSetId, versionNo], map: "rule_versions_set_version_key")
   @@index([companyId, status, effectiveFrom, effectiveTo], map: "rule_versions_company_status_interval_idx")
@@ -1145,6 +1181,135 @@ model StaffEmploymentHistory {
   @@map("staff_employment_history")
 }
 
+model BranchSalesKpiPlan {
+  id                  String                   @id @default(uuid()) @db.Uuid
+  companyId           String                   @db.Uuid
+  businessMonth       DateTime                 @db.Date
+  revision            Int
+  sourcePlanId        String?                  @db.Uuid
+  ruleVersionId       String                   @db.Uuid
+  revenueUnit         RevenueUnit
+  revenueScale        Int
+  companyTargetAmount BigInt?
+  status              BranchSalesKpiPlanStatus @default(DRAFT)
+  version             Int                      @default(1)
+  creationReason      String
+  correctionReason    String?
+  createdByUserId     String                   @db.Uuid
+  publishedByUserId   String?                  @db.Uuid
+  publishedAt         DateTime?                @db.Timestamptz(3)
+  publishReason       String?
+  supersededByUserId  String?                  @db.Uuid
+  supersededAt        DateTime?                @db.Timestamptz(3)
+  supersedeReason     String?
+  createdAt           DateTime                 @default(now()) @db.Timestamptz(3)
+  updatedAt           DateTime                 @updatedAt @db.Timestamptz(3)
+  company             Company                  @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  sourcePlan          BranchSalesKpiPlan?      @relation("BranchSalesKpiPlanRevision", fields: [sourcePlanId], references: [id], onDelete: Restrict)
+  revisions           BranchSalesKpiPlan[]     @relation("BranchSalesKpiPlanRevision")
+  ruleVersion         RuleVersion              @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict)
+  createdBy           User                     @relation("BranchSalesKpiPlanCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  publishedBy         User?                    @relation("BranchSalesKpiPlanPublishedBy", fields: [publishedByUserId], references: [id], onDelete: Restrict)
+  supersededBy        User?                    @relation("BranchSalesKpiPlanSupersededBy", fields: [supersededByUserId], references: [id], onDelete: Restrict)
+  targets             BranchSalesKpiTarget[]
+
+  @@unique([companyId, businessMonth, revision], map: "branch_sales_kpi_plans_company_month_revision_key")
+  @@index([companyId, businessMonth, status], map: "branch_sales_kpi_plans_company_month_status_idx")
+  @@index([companyId, ruleVersionId], map: "branch_sales_kpi_plans_company_rule_version_idx")
+  @@index([companyId, sourcePlanId], map: "branch_sales_kpi_plans_company_source_idx")
+  @@map("branch_sales_kpi_plans")
+}
+
+model BranchSalesKpiTarget {
+  id                        String                           @id @default(uuid()) @db.Uuid
+  companyId                 String                           @db.Uuid
+  branchId                  String                           @db.Uuid
+  planId                    String                           @db.Uuid
+  responsibleManagerStaffId String?                          @db.Uuid
+  inputSource               BranchSalesKpiTargetInputSource?
+  baselineSourceResultId    String?                          @db.Uuid
+  previousTargetAmount      BigInt?
+  previousActualAmount      BigInt?
+  completionBps             BigInt?
+  growthBandCode            String?
+  growthRateBps             Int?
+  formulaTargetAmount       BigInt?
+  directorOverrideAmount    BigInt?
+  directorOverrideReason    String?
+  directorOverrideByUserId  String?                          @db.Uuid
+  directorOverrideAt        DateTime?                        @db.Timestamptz(3)
+  finalTargetAmount         BigInt?
+  manualBaselineReason      String?
+  manualBaselineByUserId    String?                          @db.Uuid
+  manualBaselineAt          DateTime?                        @db.Timestamptz(3)
+  version                   Int                              @default(1)
+  createdByUserId           String                           @db.Uuid
+  updatedByUserId           String                           @db.Uuid
+  createdAt                 DateTime                         @default(now()) @db.Timestamptz(3)
+  updatedAt                 DateTime                         @updatedAt @db.Timestamptz(3)
+  company                   Company                          @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branch                    Branch                           @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  plan                      BranchSalesKpiPlan               @relation(fields: [planId], references: [id], onDelete: Restrict)
+  responsibleManager        StaffMember?                     @relation("BranchSalesKpiResponsibleManager", fields: [responsibleManagerStaffId], references: [id], onDelete: Restrict)
+  baselineSourceResult      BranchSalesKpiResult?            @relation("BranchSalesKpiBaselineSource", fields: [baselineSourceResultId], references: [id], onDelete: Restrict)
+  directorOverrideBy        User?                            @relation("BranchSalesKpiTargetOverriddenBy", fields: [directorOverrideByUserId], references: [id], onDelete: Restrict)
+  manualBaselineBy          User?                            @relation("BranchSalesKpiBaselineEnteredBy", fields: [manualBaselineByUserId], references: [id], onDelete: Restrict)
+  createdBy                 User                             @relation("BranchSalesKpiTargetCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  updatedBy                 User                             @relation("BranchSalesKpiTargetUpdatedBy", fields: [updatedByUserId], references: [id], onDelete: Restrict)
+  results                   BranchSalesKpiResult[]
+
+  @@unique([planId, branchId], map: "branch_sales_kpi_targets_plan_branch_key")
+  @@index([companyId, branchId, planId], map: "branch_sales_kpi_targets_company_branch_plan_idx")
+  @@index([companyId, responsibleManagerStaffId, planId], map: "branch_sales_kpi_targets_company_manager_plan_idx")
+  @@index([companyId, baselineSourceResultId], map: "branch_sales_kpi_targets_company_baseline_source_idx")
+  @@map("branch_sales_kpi_targets")
+}
+
+model BranchSalesKpiResult {
+  id                     String                     @id @default(uuid()) @db.Uuid
+  companyId              String                     @db.Uuid
+  branchId               String                     @db.Uuid
+  targetId               String                     @db.Uuid
+  ruleVersionId          String                     @db.Uuid
+  revision               Int
+  sourceResultId         String?                    @unique(map: "branch_sales_kpi_results_source_key") @db.Uuid
+  status                 BranchSalesKpiResultStatus @default(CLOSED)
+  sourceActualAmount     BigInt
+  actualOverrideAmount   BigInt?
+  actualOverrideReason   String?
+  actualOverrideByUserId String?                    @db.Uuid
+  actualOverrideAt       DateTime?                  @db.Timestamptz(3)
+  finalActualAmount      BigInt
+  completionBps          BigInt
+  gradeCode              String
+  version                Int                        @default(1)
+  correctionReason       String?
+  closedByUserId         String                     @db.Uuid
+  closedAt               DateTime                   @db.Timestamptz(3)
+  closeReason            String
+  supersededByUserId     String?                    @db.Uuid
+  supersededAt           DateTime?                  @db.Timestamptz(3)
+  supersedeReason        String?
+  createdAt              DateTime                   @default(now()) @db.Timestamptz(3)
+  updatedAt              DateTime                   @updatedAt @db.Timestamptz(3)
+  company                Company                    @relation(fields: [companyId], references: [id], onDelete: Restrict)
+  branch                 Branch                     @relation(fields: [branchId], references: [id], onDelete: Restrict)
+  target                 BranchSalesKpiTarget       @relation(fields: [targetId], references: [id], onDelete: Restrict)
+  ruleVersion            RuleVersion                @relation(fields: [ruleVersionId], references: [id], onDelete: Restrict)
+  sourceResult           BranchSalesKpiResult?      @relation("BranchSalesKpiResultCorrection", fields: [sourceResultId], references: [id], onDelete: Restrict)
+  correction             BranchSalesKpiResult?      @relation("BranchSalesKpiResultCorrection")
+  baselineConsumers      BranchSalesKpiTarget[]     @relation("BranchSalesKpiBaselineSource")
+  actualOverrideBy       User?                      @relation("BranchSalesKpiResultOverriddenBy", fields: [actualOverrideByUserId], references: [id], onDelete: Restrict)
+  closedBy               User                       @relation("BranchSalesKpiResultClosedBy", fields: [closedByUserId], references: [id], onDelete: Restrict)
+  supersededBy           User?                      @relation("BranchSalesKpiResultSupersededBy", fields: [supersededByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([targetId, revision], map: "branch_sales_kpi_results_target_revision_key")
+  @@index([companyId, branchId, closedAt(sort: Desc)], map: "branch_sales_kpi_results_company_branch_closed_idx")
+  @@index([companyId, targetId, status], map: "branch_sales_kpi_results_company_target_status_idx")
+  @@index([companyId, ruleVersionId], map: "branch_sales_kpi_results_company_rule_version_idx")
+  @@map("branch_sales_kpi_results")
+}
+
 model ManagerKpiEvaluation {
   id                    String                     @id @default(uuid()) @db.Uuid
   companyId             String                     @db.Uuid
@@ -1237,7 +1402,7 @@ model ImportJob {
   objectDeletedAt   DateTime?       @db.Timestamptz(3)
   company           Company         @relation(fields: [companyId], references: [id], onDelete: Restrict)
   branch            Branch?         @relation(fields: [branchId], references: [id], onDelete: Restrict)
-  targetStaff       StaffMember?     @relation("AttendanceMachineImportTarget", fields: [targetStaffId], references: [id], onDelete: Restrict)
+  targetStaff       StaffMember?    @relation("AttendanceMachineImportTarget", fields: [targetStaffId], references: [id], onDelete: Restrict)
   requestedBy       User            @relation("ImportRequestedBy", fields: [requestedByUserId], references: [id], onDelete: Restrict)
   errors            ImportError[]
 

@@ -74,7 +74,16 @@ export async function readAttendanceMachineUploadBody(
       field: "content-type",
     });
   }
+  const body = await readSpreadsheetUploadBytes(request, "file XLSX");
+  return { body, mimeType: ATTENDANCE_MACHINE_XLSX_MIME_TYPE, sizeBytes: body.byteLength };
+}
 
+/** Đọc file bảng tính tối đa 20 MB, dừng ngay khi vượt giới hạn thay vì nạp hết vào bộ nhớ. */
+export async function readSpreadsheetUploadBytes(
+  request: Request,
+  fileLabel: string,
+): Promise<Uint8Array> {
+  const emptyMessage = `${fileLabel.charAt(0).toUpperCase()}${fileLabel.slice(1)} không được để trống.`;
   assertSupportedContentEncoding(request.headers.get("content-encoding"));
 
   const declaredSize = readDeclaredContentLength(request.headers.get("content-length"));
@@ -86,7 +95,7 @@ export async function readAttendanceMachineUploadBody(
   }
 
   if (request.body === null) {
-    throw new DomainError("VALIDATION_ERROR", "File XLSX không được để trống.", {
+    throw new DomainError("VALIDATION_ERROR", emptyMessage, {
       field: "body",
     });
   }
@@ -123,7 +132,7 @@ export async function readAttendanceMachineUploadBody(
       throw error;
     }
 
-    throw new DomainError("VALIDATION_ERROR", "Không thể đọc nội dung file XLSX tải lên.", {
+    throw new DomainError("VALIDATION_ERROR", `Không thể đọc nội dung ${fileLabel} tải lên.`, {
       field: "body",
     });
   } finally {
@@ -131,7 +140,7 @@ export async function readAttendanceMachineUploadBody(
   }
 
   if (sizeBytes === 0) {
-    throw new DomainError("VALIDATION_ERROR", "File XLSX không được để trống.", {
+    throw new DomainError("VALIDATION_ERROR", emptyMessage, {
       field: "body",
     });
   }
@@ -143,9 +152,5 @@ export async function readAttendanceMachineUploadBody(
     offset += chunk.byteLength;
   }
 
-  return {
-    body,
-    mimeType: ATTENDANCE_MACHINE_XLSX_MIME_TYPE,
-    sizeBytes,
-  };
+  return body;
 }

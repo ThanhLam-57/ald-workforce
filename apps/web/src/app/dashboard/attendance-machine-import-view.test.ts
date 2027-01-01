@@ -26,7 +26,7 @@ describe("attendanceMachineImportBlockedReason", () => {
   it("allows import only after branch, employee, month and machine code are ready", () => {
     expect(attendanceMachineImportBlockedReason(ready)).toBeNull();
     expect(attendanceMachineImportBlockedReason({ ...ready, staffId: "" })).toBe(
-      "Hãy chọn một nhân viên trước khi import.",
+      "Hãy chọn một nhân viên trước khi nhập file.",
     );
     expect(
       attendanceMachineImportBlockedReason({
@@ -38,7 +38,7 @@ describe("attendanceMachineImportBlockedReason", () => {
 
   it("blocks import while the attendance grid has unsaved or conflicting data", () => {
     expect(attendanceMachineImportBlockedReason({ ...ready, pendingCount: 1 })).toBe(
-      "Hãy lưu tất cả thay đổi trước khi import.",
+      "Hãy lưu tất cả thay đổi trước khi nhập file.",
     );
     expect(
       attendanceMachineImportBlockedReason({
@@ -46,7 +46,7 @@ describe("attendanceMachineImportBlockedReason", () => {
         pendingCount: 1,
         conflictCount: 1,
       }),
-    ).toBe("Hãy xử lý xung đột trước khi import.");
+    ).toBe("Hãy xử lý xung đột trước khi nhập file.");
     expect(attendanceMachineImportBlockedReason({ ...ready, saving: true })).toBe(
       "Hãy chờ lưu dữ liệu chấm công hiện tại.",
     );
@@ -54,14 +54,14 @@ describe("attendanceMachineImportBlockedReason", () => {
 
   it("blocks import while automatic-violation reconciliation is active", () => {
     expect(attendanceMachineImportBlockedReason({ ...ready, reconciling: true })).toBe(
-      "Hãy hoàn tất thao tác tính lại lỗi tự động trước khi import.",
+      "Hãy hoàn tất thao tác tính lại lỗi tự động trước khi nhập file.",
     );
     expect(
       attendanceMachineImportBlockedReason({
         ...ready,
         hasReconcilePreview: true,
       }),
-    ).toBe("Hãy hoàn tất thao tác tính lại lỗi tự động trước khi import.");
+    ).toBe("Hãy hoàn tất thao tác tính lại lỗi tự động trước khi nhập file.");
   });
 });
 

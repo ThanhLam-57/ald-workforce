@@ -24,7 +24,7 @@ Web và worker:
 - `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_FORCE_PATH_STYLE`
 - `S3_AUTO_CREATE_BUCKET` (`true` chỉ cho local/dev; production tạo bucket bằng hạ tầng)
 
-Không commit secret. Dùng secret manager/environment của Railway. Bucket phải private và chặn public ACL/policy. CORS bucket chỉ cho origin web tin cậy, method `PUT`/`GET` và các header đã ký (`content-type`, `content-length`, `x-amz-checksum-sha256`, `x-amz-meta-sha256`).
+Không commit secret. Dùng secret manager/environment của Railway. Bucket phải private và chặn public ACL/policy. Không cần CORS cho browser: mọi file được tải lên qua API cùng origin rồi server ghi vào bucket.
 
 ## 3. Release flow
 

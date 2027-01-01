@@ -1,24 +1,21 @@
 import type { ReactNode } from "react";
 
 export function PageHeader({
-  eyebrow,
   title,
   description,
   actions,
 }: Readonly<{
-  eyebrow: string;
   title: string;
-  description: string;
+  description?: string;
   actions?: ReactNode;
 }>) {
   return (
-    <header className="mb-6 flex flex-wrap items-end justify-between gap-4">
+    <header className="-mt-1 mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="max-w-3xl">
-        <p className="text-xs font-semibold uppercase tracking-[0.2em] text-sky-700">{eyebrow}</p>
-        <h1 className="mt-2 text-2xl font-semibold tracking-tight text-slate-950 sm:text-3xl">
-          {title}
-        </h1>
-        <p className="mt-2 text-sm leading-6 text-slate-600">{description}</p>
+        <h1 className="text-[1.75rem] font-bold leading-10 tracking-tight">{title}</h1>
+        {description ? (
+          <p className="mt-1 text-sm leading-6 text-slate-600">{description}</p>
+        ) : null}
       </div>
       {actions}
     </header>

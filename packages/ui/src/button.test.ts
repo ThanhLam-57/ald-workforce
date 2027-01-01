@@ -7,14 +7,13 @@ describe("buttonClassName", () => {
     for (const variant of [
       "secondary",
       "soft",
-      "outline-sky",
-      "outline-violet",
+      "outline-brand",
       "outline-danger",
       "link",
     ] as const) {
       const className = buttonClassName({ variant });
 
-      expect(className).not.toContain("bg-slate-950");
+      expect(className).not.toContain("bg-brand-700");
       expect(className).not.toContain("text-white");
     }
   });
@@ -22,7 +21,7 @@ describe("buttonClassName", () => {
   it("keeps the primary button high contrast", () => {
     const className = buttonClassName();
 
-    expect(className).toContain("bg-slate-950");
+    expect(className).toContain("bg-brand-700");
     expect(className).toContain("text-white");
   });
 });

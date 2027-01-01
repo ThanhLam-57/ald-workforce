@@ -12,7 +12,7 @@ export async function GET(request: Request) {
   try {
     const actor = await requireActor(request.headers);
     if (actor.role !== "GENERAL_MANAGER") {
-      throw new DomainError("FORBIDDEN", "Chỉ Tổng quản lý được xem trạng thái job.");
+      throw new DomainError("FORBIDDEN", "Chỉ Tổng quản lý được xem trạng thái tác vụ nền.");
     }
 
     const [queues, dataExports, payrollExports] = await Promise.all([

@@ -109,7 +109,7 @@ export const IMPORT_TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
   },
   {
     template: "REWARD_RULES",
-    label: "Rule thưởng ngày",
+    label: "Quy định thưởng ngày",
     fields: [
       field("ruleSetName", "Tên bộ rule", "text"),
       field("versionNo", "Phiên bản", "integer"),
@@ -126,7 +126,7 @@ export const IMPORT_TEMPLATE_DEFINITIONS: readonly TemplateDefinition[] = [
   },
   {
     template: "PENALTY_RULES",
-    label: "Rule phạt",
+    label: "Quy định phạt",
     fields: [
       field("ruleSetName", "Tên bộ rule", "text"),
       field("versionNo", "Phiên bản", "integer"),
