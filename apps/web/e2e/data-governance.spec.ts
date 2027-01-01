@@ -1,15 +1,12 @@
 import { expect, test } from "@playwright/test";
 
-test("GM thấy Import, Export Center, Audit và API template được scope", async ({
-  page,
-  request,
-}) => {
+test("GM thấy phần nhập, xuất, nhật ký và API mẫu nhập đúng phạm vi", async ({ page, request }) => {
   await page.goto("/data-governance");
-  await expect(page.getByRole("heading", { name: "Import, Export Center & Audit" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Import, Export Center và Audit" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "1. Import dữ liệu cũ" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "2. Export Center" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "3. Audit Explorer" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nhập, xuất dữ liệu và nhật ký" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nhập dữ liệu từ file" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Xuất dữ liệu ra file" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Nhật ký thay đổi" })).toBeVisible();
+  await expect(page.getByLabel("Người thực hiện").locator("option")).not.toHaveCount(1);
 
   const templatesResponse = await request.get("/api/imports/templates");
   expect(templatesResponse.ok()).toBe(true);

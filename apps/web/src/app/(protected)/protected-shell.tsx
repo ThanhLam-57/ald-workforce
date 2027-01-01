@@ -2,17 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
+import {
+  findActiveNavigationItem,
+  splitNavigation,
+  type NavigationEntry,
+  type NavigationLink,
+} from "@/app/(protected)/navigation-config";
+import { BrandMark } from "@/app/brand-mark";
 import { SignOutButton } from "@/app/dashboard/sign-out-button";
-
-type ShellNavigationItem = Readonly<{
-  href: string;
-  label: string;
-  shortLabel: string;
-  description: string;
-  section: string;
-}>;
 
 type ProtectedShellProps = Readonly<{
   children: ReactNode;
@@ -21,98 +20,259 @@ type ProtectedShellProps = Readonly<{
     roleLabel: string;
     scopeLabel: string;
   }>;
-  navigation: readonly ShellNavigationItem[];
+  navigation: readonly NavigationEntry[];
 }>;
 
-const COLLAPSE_KEY = "ald-navigation-collapsed";
+const ACCOUNT_MENU = "account";
 
-function isActive(pathname: string, href: string): boolean {
-  return pathname === href || pathname.startsWith(`${href}/`);
+function Chevron({ open }: Readonly<{ open: boolean }>) {
+  return (
+    <svg
+      aria-hidden
+      className={`size-4 shrink-0 transition-transform ${open ? "rotate-180" : ""}`}
+      fill="none"
+      viewBox="0 0 20 20"
+    >
+      <path
+        d="m5 7.5 5 5 5-5"
+        stroke="currentColor"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth="1.75"
+      />
+    </svg>
+  );
 }
 
-function NavigationContent({
-  collapsed,
-  items,
+function MenuLink({
+  active,
+  item,
   onNavigate,
+}: Readonly<{ active: boolean; item: NavigationLink; onNavigate: () => void }>) {
+  return (
+    <Link
+      aria-current={active ? "page" : undefined}
+      className={`flex min-h-11 items-center rounded-lg px-3 py-2 text-sm leading-5 ${
+        active ? "bg-brand-50 font-semibold text-brand-700" : "text-slate-900 hover:bg-slate-100"
+      }`}
+      href={item.href}
+      onClick={onNavigate}
+      prefetch={false}
+      title={item.description}
+    >
+      {item.label}
+    </Link>
+  );
+}
+
+/** Thanh ngang trên máy tính: mỗi lúc chỉ mở một menu con. */
+function DesktopNavigation({
+  activeHref,
+  identity,
+  navigation,
 }: Readonly<{
-  collapsed: boolean;
-  items: readonly ShellNavigationItem[];
-  onNavigate?: () => void;
+  activeHref: string | undefined;
+  identity: ProtectedShellProps["identity"];
+  navigation: readonly NavigationEntry[];
 }>) {
-  const pathname = usePathname();
-  const sections = useMemo(() => [...new Set(items.map((item) => item.section))], [items]);
+  const { primary, account } = splitNavigation(navigation);
+  const [openMenu, setOpenMenu] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const close = () => setOpenMenu(null);
+  const toggle = (id: string) => setOpenMenu((current) => (current === id ? null : id));
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const menu = containerRef.current?.querySelector(`[data-menu="${openMenu}"]`);
+      if (event.target instanceof Node && !menu?.contains(event.target)) setOpenMenu(null);
+    };
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      containerRef.current
+        ?.querySelector<HTMLButtonElement>(`[data-menu="${openMenu}"] > button`)
+        ?.focus();
+      setOpenMenu(null);
+    };
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [openMenu]);
+
+  const tabClassName = (active: boolean) =>
+    `flex h-15 items-center gap-1.5 whitespace-nowrap px-3.5 text-[0.9375rem] ${
+      active
+        ? "font-semibold text-brand-700 shadow-[inset_0_-3px_0_var(--color-brand-400)]"
+        : "text-slate-900 hover:text-brand-700"
+    }`;
 
   return (
-    <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto px-3 pb-5">
-      {sections.map((section) => (
-        <div className="mt-5" key={section}>
-          {!collapsed ? (
-            <p className="break-words px-3 text-[0.68rem] font-semibold uppercase tracking-[0.18em] text-slate-400 [overflow-wrap:anywhere]">
-              {section}
-            </p>
-          ) : (
-            <div aria-hidden className="mx-3 border-t border-slate-200" />
-          )}
-          <ul className="mt-2 space-y-1">
-            {items
-              .filter((item) => item.section === section)
-              .map((item) => {
-                const active = isActive(pathname, item.href);
-                return (
-                  <li key={item.href}>
-                    <Link
-                      aria-current={active ? "page" : undefined}
-                      aria-label={collapsed ? item.label : undefined}
-                      className={`group flex min-h-11 items-center gap-3 rounded-xl px-3 py-2 text-sm transition ${
-                        active
-                          ? "bg-sky-50 font-semibold text-sky-800 ring-1 ring-inset ring-sky-100"
-                          : "text-slate-600 hover:bg-slate-100 hover:text-slate-950"
-                      }`}
-                      href={item.href}
-                      prefetch={false}
-                      title={collapsed ? item.label : item.description}
-                      {...(onNavigate ? { onClick: onNavigate } : {})}
-                    >
-                      <span
-                        aria-hidden
-                        className={`flex size-7 shrink-0 items-center justify-center rounded-lg text-[0.62rem] font-bold tracking-wide ${
-                          active
-                            ? "bg-sky-700 text-white"
-                            : "bg-slate-200 text-slate-600 group-hover:bg-slate-300"
-                        }`}
-                      >
-                        {item.shortLabel}
-                      </span>
-                      {!collapsed ? (
-                        <span className="min-w-0 break-words leading-5 [overflow-wrap:anywhere]">
-                          {item.label}
-                        </span>
-                      ) : null}
-                    </Link>
-                  </li>
-                );
-              })}
-          </ul>
+    <div className="hidden min-w-0 flex-1 items-center justify-between xl:flex" ref={containerRef}>
+      <nav aria-label="Điều hướng chính">
+        <ul className="flex">
+          {primary.map((item) => {
+            if (item.type === "link") {
+              const active = item.href === activeHref;
+              return (
+                <li key={item.href}>
+                  <Link
+                    aria-current={active ? "page" : undefined}
+                    className={tabClassName(active)}
+                    href={item.href}
+                    onClick={close}
+                    prefetch={false}
+                    title={item.description}
+                  >
+                    {item.label}
+                  </Link>
+                </li>
+              );
+            }
+            const active = item.children.some((child) => child.href === activeHref);
+            const open = openMenu === item.id;
+            const listId = `desktop-navigation-${item.id}`;
+            return (
+              <li className="relative" data-menu={item.id} key={item.id}>
+                <button
+                  aria-controls={listId}
+                  aria-expanded={open}
+                  className={tabClassName(active)}
+                  data-active-group={active ? "true" : undefined}
+                  onClick={() => toggle(item.id)}
+                  type="button"
+                >
+                  {item.label}
+                  <Chevron open={open} />
+                </button>
+                <ul
+                  className="absolute left-0 top-full z-50 w-72 rounded-b-lg border border-t-0 border-slate-200 bg-white p-2 shadow-lg"
+                  hidden={!open}
+                  id={listId}
+                >
+                  {item.children.map((child) => (
+                    <li key={child.href}>
+                      <MenuLink
+                        active={child.href === activeHref}
+                        item={child}
+                        onNavigate={close}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            );
+          })}
+        </ul>
+      </nav>
+
+      <div className="relative" data-menu={ACCOUNT_MENU}>
+        <button
+          aria-controls="account-menu"
+          aria-expanded={openMenu === ACCOUNT_MENU}
+          aria-label={`Tài khoản ${identity.name}`}
+          className={tabClassName(account.some((item) => item.href === activeHref))}
+          onClick={() => toggle(ACCOUNT_MENU)}
+          type="button"
+        >
+          <span className="max-w-40 truncate">{identity.name}</span>
+          <Chevron open={openMenu === ACCOUNT_MENU} />
+        </button>
+        <div
+          className="absolute right-0 top-full z-50 w-72 rounded-b-lg border border-t-0 border-slate-200 bg-white p-2 shadow-lg"
+          hidden={openMenu !== ACCOUNT_MENU}
+          id="account-menu"
+        >
+          <p className="break-words px-3 py-2 text-sm text-slate-500">
+            <span className="block font-semibold text-slate-900">{identity.roleLabel}</span>
+            {identity.scopeLabel}
+          </p>
+          <nav aria-label="Tài khoản và hệ thống">
+            <ul>
+              {account.map((item) => (
+                <li key={item.href}>
+                  <MenuLink active={item.href === activeHref} item={item} onNavigate={close} />
+                </li>
+              ))}
+            </ul>
+          </nav>
+          <div className="mt-2 grid border-t border-slate-200 pt-2">
+            <SignOutButton />
+          </div>
         </div>
-      ))}
+      </div>
+    </div>
+  );
+}
+
+/** Danh sách dọc trong ngăn kéo của điện thoại và máy tính bảng. */
+function DrawerNavigation({
+  activeHref,
+  navigation,
+  onNavigate,
+}: Readonly<{
+  activeHref: string | undefined;
+  navigation: readonly NavigationEntry[];
+  onNavigate: () => void;
+}>) {
+  const [expandedById, setExpandedById] = useState<Readonly<Record<string, boolean>>>({});
+
+  return (
+    <nav aria-label="Điều hướng chính" className="flex-1 overflow-y-auto p-3">
+      <ul className="grid gap-1">
+        {navigation.map((item) => {
+          if (item.type === "link") {
+            return (
+              <li key={item.href}>
+                <MenuLink active={item.href === activeHref} item={item} onNavigate={onNavigate} />
+              </li>
+            );
+          }
+          const active = item.children.some((child) => child.href === activeHref);
+          const expanded = expandedById[item.id] ?? active;
+          const listId = `mobile-navigation-${item.id}`;
+          return (
+            <li key={item.id}>
+              <button
+                aria-controls={listId}
+                aria-expanded={expanded}
+                className={`flex min-h-11 w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm hover:bg-slate-100 ${
+                  active ? "font-semibold text-brand-700" : "text-slate-900"
+                }`}
+                data-active-group={active ? "true" : undefined}
+                onClick={() => setExpandedById((current) => ({ ...current, [item.id]: !expanded }))}
+                type="button"
+              >
+                {item.label}
+                <Chevron open={expanded} />
+              </button>
+              <ul className="ml-3 border-l border-slate-200 pl-2" hidden={!expanded} id={listId}>
+                {item.children.map((child) => (
+                  <li key={child.href}>
+                    <MenuLink
+                      active={child.href === activeHref}
+                      item={child}
+                      onNavigate={onNavigate}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </li>
+          );
+        })}
+      </ul>
     </nav>
   );
 }
 
 export function ProtectedShell({ children, identity, navigation }: ProtectedShellProps) {
   const pathname = usePathname();
-  const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
-  const activeItem = navigation.find((item) => isActive(pathname, item.href));
-
-  useEffect(() => {
-    const timeout = window.setTimeout(() => {
-      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === "true");
-    }, 0);
-    return () => window.clearTimeout(timeout);
-  }, []);
+  const activeHref = findActiveNavigationItem(navigation, pathname)?.href;
 
   useEffect(() => {
     if (!mobileOpen) return;
@@ -148,68 +308,47 @@ export function ProtectedShell({ children, identity, navigation }: ProtectedShel
     };
   }, [mobileOpen]);
 
-  function toggleCollapsed() {
-    setCollapsed((current) => {
-      const next = !current;
-      window.localStorage.setItem(COLLAPSE_KEY, String(next));
-      return next;
-    });
-  }
-
   return (
-    <div className="min-h-screen bg-slate-50">
+    <div className="min-h-screen">
       <a
-        className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-lg bg-slate-950 px-4 py-2 text-sm font-semibold text-white transition focus:translate-y-0"
+        className="fixed left-4 top-3 z-[70] -translate-y-20 rounded-lg bg-brand-800 px-4 py-2 text-sm font-semibold text-white transition focus:translate-y-0"
         href="#main-content"
       >
         Chuyển đến nội dung chính
       </a>
 
-      <aside
-        className={`fixed inset-y-0 left-0 z-40 hidden border-r border-slate-200 bg-white transition-[width] lg:flex lg:flex-col ${
-          collapsed ? "w-20" : "w-72"
-        }`}
-      >
-        <div className="flex h-20 items-center justify-between gap-3 border-b border-slate-100 px-5">
+      <header className="sticky top-0 z-[45] border-b border-slate-200 bg-white">
+        <div className="flex h-15 items-center gap-2 px-4 sm:gap-5 sm:px-7">
           <Link
-            aria-label="ALD Workforce — Tổng quan"
-            className="flex items-center gap-3"
+            aria-label="ALD Workforce, về trang đầu"
+            className="flex min-w-0 items-center gap-2 whitespace-nowrap font-bold text-slate-900 sm:text-[1.0625rem]"
             href="/dashboard"
             prefetch={false}
           >
-            <span className="flex size-10 items-center justify-center rounded-xl bg-sky-700 text-xs font-bold tracking-wider text-white">
-              ALD
-            </span>
-            {!collapsed ? (
-              <span>
-                <span className="block text-sm font-bold tracking-[0.16em] text-slate-900">
-                  WORKFORCE
-                </span>
-                <span className="mt-0.5 block text-xs text-slate-500">Vận hành nội bộ</span>
-              </span>
-            ) : null}
+            <BrandMark />
+            <span className="truncate">ALD Workforce</span>
           </Link>
+          <DesktopNavigation activeHref={activeHref} identity={identity} navigation={navigation} />
+          <div className="ml-auto flex shrink-0 items-center xl:hidden">
+            <SignOutButton />
+            <button
+              aria-expanded={mobileOpen}
+              aria-label="Mở menu"
+              className="min-h-11 rounded-lg border border-slate-300 px-3.5 text-sm font-semibold"
+              onClick={() => setMobileOpen(true)}
+              type="button"
+            >
+              Menu
+            </button>
+          </div>
         </div>
-
-        <NavigationContent collapsed={collapsed} items={navigation} />
-
-        <div className="border-t border-slate-100 p-3">
-          <button
-            aria-label={collapsed ? "Mở rộng thanh điều hướng" : "Thu gọn thanh điều hướng"}
-            className="flex w-full items-center justify-center rounded-xl px-3 py-2 text-sm font-medium text-slate-500 hover:bg-slate-100 hover:text-slate-900"
-            onClick={toggleCollapsed}
-            type="button"
-          >
-            {collapsed ? "Mở" : "Thu gọn"}
-          </button>
-        </div>
-      </aside>
+      </header>
 
       {mobileOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden">
+        <div className="fixed inset-0 z-[65] xl:hidden">
           <button
             aria-label="Đóng menu"
-            className="absolute inset-0 bg-slate-950/40 backdrop-blur-[2px]"
+            className="absolute inset-0 bg-slate-950/40"
             onClick={() => setMobileOpen(false)}
             type="button"
           />
@@ -220,22 +359,18 @@ export function ProtectedShell({ children, identity, navigation }: ProtectedShel
             ref={drawerRef}
             role="dialog"
           >
-            <div className="flex min-h-20 shrink-0 items-center justify-between gap-3 border-b border-slate-100 px-4 sm:px-5">
+            <div className="flex min-h-15 shrink-0 items-center justify-between gap-3 border-b border-slate-200 px-4">
               <Link
-                className="flex min-w-0 items-center gap-3"
+                className="flex min-w-0 items-center gap-2.5 font-bold"
                 href="/dashboard"
                 onClick={() => setMobileOpen(false)}
                 prefetch={false}
               >
-                <span className="flex size-10 items-center justify-center rounded-xl bg-sky-700 text-xs font-bold tracking-wider text-white">
-                  ALD
-                </span>
-                <span className="min-w-0 break-words text-sm font-bold tracking-[0.16em] [overflow-wrap:anywhere]">
-                  WORKFORCE
-                </span>
+                <BrandMark size={30} />
+                ALD Workforce
               </Link>
               <button
-                className="rounded-lg border border-slate-200 px-3 py-2 text-sm font-medium text-slate-600"
+                className="min-h-11 rounded-lg border border-slate-300 px-4 text-sm font-semibold"
                 onClick={() => setMobileOpen(false)}
                 ref={closeButtonRef}
                 type="button"
@@ -243,63 +378,26 @@ export function ProtectedShell({ children, identity, navigation }: ProtectedShel
                 Đóng
               </button>
             </div>
-            <NavigationContent
-              collapsed={false}
-              items={navigation}
+            <p className="break-words border-b border-slate-200 px-6 py-3 text-sm text-slate-500">
+              <span className="block font-semibold text-slate-900">{identity.name}</span>
+              {identity.roleLabel}, {identity.scopeLabel}
+            </p>
+            <DrawerNavigation
+              activeHref={activeHref}
+              navigation={navigation}
               onNavigate={() => setMobileOpen(false)}
             />
           </aside>
         </div>
       ) : null}
 
-      <div className={`min-h-screen transition-[padding] ${collapsed ? "lg:pl-20" : "lg:pl-72"}`}>
-        <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur">
-          <div className="flex min-h-20 items-center justify-between gap-4 px-4 py-3 sm:px-6 lg:px-8">
-            <div className="flex min-w-0 items-center gap-3">
-              <button
-                aria-expanded={mobileOpen}
-                aria-label="Mở menu"
-                className="rounded-xl border border-slate-200 px-3 py-2 text-sm font-semibold text-slate-700 lg:hidden"
-                onClick={() => setMobileOpen(true)}
-                type="button"
-              >
-                Menu
-              </button>
-              <div className="min-w-0">
-                <p className="text-xs font-medium text-slate-500">
-                  ALD Workforce <span aria-hidden>／</span>{" "}
-                  <span className="text-slate-700">{activeItem?.label ?? "Khu vực làm việc"}</span>
-                </p>
-                <p className="mt-1 truncate text-sm font-semibold text-slate-950">
-                  {activeItem?.description ?? "Quản lý vận hành theo đúng phạm vi được phân công"}
-                </p>
-              </div>
-            </div>
-            <div className="flex shrink-0 items-center gap-4">
-              <div className="hidden text-right sm:block">
-                <p className="max-w-48 truncate text-sm font-semibold text-slate-900">
-                  {identity.name}
-                </p>
-                <p
-                  className="max-w-64 truncate text-xs text-slate-500"
-                  title={`${identity.roleLabel} · ${identity.scopeLabel}`}
-                >
-                  {identity.roleLabel} · {identity.scopeLabel}
-                </p>
-              </div>
-              <SignOutButton />
-            </div>
-          </div>
-        </header>
-
-        <main
-          className="min-w-0 max-w-full overflow-x-clip px-4 py-6 sm:px-6 lg:px-8"
-          id="main-content"
-          tabIndex={-1}
-        >
-          {children}
-        </main>
-      </div>
+      <main
+        className="min-w-0 max-w-full overflow-x-clip px-4 py-5 sm:px-7"
+        id="main-content"
+        tabIndex={-1}
+      >
+        {children}
+      </main>
     </div>
   );
 }

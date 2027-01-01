@@ -3,6 +3,7 @@ import { expect, test } from "@playwright/test";
 test("GM đã đăng nhập thấy dashboard quản trị", async ({ page }) => {
   await page.goto("/dashboard");
   await expect(page.getByRole("heading", { name: "Tổng quan công ty" })).toBeVisible();
+  await page.getByRole("button", { name: /^Tài khoản / }).click();
   await expect(page.getByRole("link", { name: "Quản trị nền tảng" })).toBeVisible();
 });
 
@@ -70,11 +71,11 @@ test("GM nhập attendance Live, chỉ lưu khi bấm nút và dùng bảng Full
   expect(assignmentResponse.ok()).toBe(true);
 
   await page.reload();
-  await page.getByLabel("Cơ sở attendance").selectOption(branchPayload.data.id);
+  await page.getByLabel("Chọn cơ sở").selectOption(branchPayload.data.id);
   await expect(
-    page.getByLabel("Nhân viên attendance").locator(`option[value="${staffPayload.data.id}"]`),
+    page.getByLabel("Chọn nhân viên").locator(`option[value="${staffPayload.data.id}"]`),
   ).toHaveCount(1);
-  await page.getByLabel("Nhân viên attendance").selectOption(staffPayload.data.id);
+  await page.getByLabel("Chọn nhân viên").selectOption(staffPayload.data.id);
   let attendanceMutationCount = 0;
   page.on("request", (request) => {
     if (request.url().includes("/api/attendance") && ["POST", "PATCH"].includes(request.method())) {
@@ -87,9 +88,9 @@ test("GM nhập attendance Live, chỉ lưu khi bấm nút và dùng bảng Full
   await page.getByLabel(`Số công ${businessDate}`).fill("1");
   await page.getByLabel(`Doanh số (xu) ${businessDate}`).fill("500000");
   await expect(saveButton).toBeEnabled();
-  await expect(page.getByText("Còn 1 dòng chưa lưu.", { exact: true })).toBeVisible();
+  await expect(page.getByText("1 ngày chưa lưu:")).toBeVisible();
   const violationButton = page.getByRole("button", {
-    name: `Mở lỗi và evidence ngày ${businessDate}, 0 lỗi hiện hành`,
+    name: `Mở lỗi và ảnh minh chứng ngày ${businessDate}, 0 lỗi hiện hành`,
   });
   await expect(violationButton).toBeDisabled();
 
@@ -101,7 +102,7 @@ test("GM nhập attendance Live, chỉ lưu khi bấm nút và dùng bảng Full
     navigationWarning = dialog.message();
     await dialog.accept();
   });
-  await page.getByRole("link", { name: "Nhân viên cơ sở" }).click();
+  await page.getByRole("link", { name: "Nhân viên", exact: true }).click();
   expect(navigationWarning).toContain("Còn dữ liệu chấm công chưa lưu");
   await expect(page).toHaveURL(/\/attendance$/);
   const beforeManualSaveResponse = await page.request.get(
@@ -152,7 +153,7 @@ test("GM nhập attendance Live, chỉ lưu khi bấm nút và dùng bảng Full
     });
   await expect(saveButton).toBeDisabled();
   await expect(violationButton).toBeEnabled();
-  await expect(page.getByText("Đã lưu 1 dòng.", { exact: true })).toBeVisible();
+  await expect(page.getByText("Đã lưu 1 ngày.", { exact: true })).toBeVisible();
   await page.waitForTimeout(900);
   expect(attendanceMutationCount).toBe(1);
 
@@ -192,40 +193,37 @@ test("GM nhập attendance Live, chỉ lưu khi bấm nút và dùng bảng Full
     bodyOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
   }));
   expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight);
-  expect(scrollMetrics.scrollWidth).toBeGreaterThan(scrollMetrics.clientWidth);
+  // Full HD thấy đủ mọi cột, không phải kéo ngang.
+  expect(scrollMetrics.scrollWidth).toBeLessThanOrEqual(scrollMetrics.clientWidth);
   expect(scrollMetrics.bottom).toBeLessThanOrEqual(scrollMetrics.viewportHeight);
   expect(scrollMetrics.bodyOverflow).toBe(0);
 
+  // Màn hình hẹp hơn bảng: cột ngày và hàng tiêu đề vẫn đứng yên khi cuộn.
+  await page.setViewportSize({ width: 1024, height: 768 });
   const firstDate = page.getByTestId("sticky-business-date").first();
-  const firstWeekday = page.getByTestId("sticky-weekday").first();
-  const firstScrollableHeader = tableScroller.locator("thead th").nth(2);
-  const beforeScroll = await Promise.all([
-    firstDate.boundingBox(),
-    firstWeekday.boundingBox(),
-    firstScrollableHeader.boundingBox(),
-  ]);
+  const secondHeader = tableScroller.locator("thead th").nth(1);
+  const dateBefore = await firstDate.boundingBox();
   await tableScroller.evaluate((element) => {
     element.scrollLeft = 900;
   });
-  const afterHorizontalScroll = await Promise.all([
-    firstDate.boundingBox(),
-    firstWeekday.boundingBox(),
-  ]);
-  expect(afterHorizontalScroll[0]?.x).toBeCloseTo(beforeScroll[0]?.x ?? 0, 0);
-  expect(afterHorizontalScroll[1]?.x).toBeCloseTo(beforeScroll[1]?.x ?? 0, 0);
+  expect(await tableScroller.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect((await firstDate.boundingBox())?.x).toBeCloseTo(dateBefore?.x ?? 0, 0);
+  await page.setViewportSize({ width: 1366, height: 768 });
+  const headerBefore = await secondHeader.boundingBox();
   await tableScroller.evaluate((element) => {
     element.scrollTop = 500;
   });
-  const afterVerticalScroll = await firstScrollableHeader.boundingBox();
-  expect(afterVerticalScroll?.y).toBeCloseTo(beforeScroll[2]?.y ?? 0, 0);
-  for (const cell of [firstDate, firstWeekday]) {
-    const background = await cell.evaluate((element) => getComputedStyle(element).backgroundColor);
-    expect(background).not.toBe("rgba(0, 0, 0, 0)");
-  }
+  expect(await tableScroller.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+  expect((await secondHeader.boundingBox())?.y).toBeCloseTo(headerBefore?.y ?? 0, 0);
+  const background = await firstDate.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  expect(background).not.toBe("rgba(0, 0, 0, 0)");
 });
 
 test("GM publish rule và ghi nhiều lỗi từ hồ sơ nhân viên", async ({ page }) => {
   test.setTimeout(60_000);
+  await page.setViewportSize({ width: 1920, height: 1080 });
   await page.goto("/attendance");
   const suffix = Date.now().toString(36);
   const parts = new Intl.DateTimeFormat("en-CA", {
@@ -279,7 +277,7 @@ test("GM publish rule và ghi nhiều lỗi từ hồ sơ nhân viên", async ({
       staffId: staff.data.id,
       branchId: branch.data.id,
       assignmentType: "MEMBER",
-      attendanceMachineCode: `PMC${suffix}`,
+      attendanceMachineCode: `MP${suffix}`,
       effectiveFrom: `${month}-01`,
       effectiveTo: null,
     },
@@ -327,19 +325,20 @@ test("GM publish rule và ghi nhiều lỗi từ hồ sơ nhân viên", async ({
     expect(penaltyItem).toBeDefined();
 
     await page.reload();
-    await page.getByLabel("Cơ sở attendance").selectOption(branch.data.id);
+    await page.getByLabel("Chọn cơ sở").selectOption(branch.data.id);
     await expect(
-      page.getByLabel("Nhân viên attendance").locator(`option[value="${staff.data.id}"]`),
+      page.getByLabel("Chọn nhân viên").locator(`option[value="${staff.data.id}"]`),
     ).toHaveCount(1);
-    await page.getByLabel("Nhân viên attendance").selectOption(staff.data.id);
+    await page.getByLabel("Chọn nhân viên").selectOption(staff.data.id);
     await expect(page.getByLabel("Lý do thay đổi attendance")).toHaveCount(0);
-    const [year, monthNumber, day] = businessDate.split("-");
-    const row = page.getByRole("row").filter({ hasText: `${day}/${monthNumber}/${year}` });
-    const evidenceButton = row.getByRole("button", {
-      name: `Mở lỗi và evidence ngày ${businessDate}, 0 lỗi hiện hành`,
-    });
-    await evidenceButton.press("Enter");
-    const dialog = page.getByRole("dialog", { name: `Lỗi và evidence ngày ${businessDate}` });
+    const [, monthNumber, day] = businessDate.split("-");
+    const row = page.getByRole("row").filter({ hasText: `${day}/${monthNumber}` });
+    await row
+      .getByRole("button", {
+        name: `Mở lỗi và ảnh minh chứng ngày ${businessDate}, 0 lỗi hiện hành`,
+      })
+      .click();
+    const dialog = page.getByRole("dialog", { name: `Lỗi và ảnh minh chứng ngày ${businessDate}` });
     await dialog.getByRole("button", { name: "Thêm lỗi" }).click();
     await dialog.getByLabel(`Loại lỗi ${businessDate}`).selectOption(penaltyItem!.id);
     await dialog.getByLabel(`Chi tiết lỗi ${businessDate}`).fill("Đi muộn 10 phút trong E2E");
@@ -354,19 +353,19 @@ test("GM publish rule và ghi nhiều lỗi từ hồ sơ nhân viên", async ({
     });
     await dialog.getByRole("button", { name: "Ghi lỗi" }).click();
 
-    await expect(page.getByText(/tổng phạt tháng 50\.000/)).toBeVisible();
+    await expect(page.getByRole("row", { name: /^Cả tháng/ })).toContainText("50.000 ₫");
     await expect.poll(() => createRequestCount).toBe(1);
     expect(createReason).toBeUndefined();
-    await expect(dialog).toHaveCount(0);
+    await dialog.getByRole("button", { name: "Đóng" }).click();
     const activeViolationButton = row.getByRole("button", {
-      name: `Mở lỗi và evidence ngày ${businessDate}, 1 lỗi hiện hành`,
+      name: `Mở lỗi và ảnh minh chứng ngày ${businessDate}, 1 lỗi hiện hành`,
     });
     await expect(
       activeViolationButton.getByTitle(`Đi muộn E2E ${suffix}`, { exact: true }),
     ).toBeVisible();
-    await activeViolationButton.press("Enter");
+    await activeViolationButton.click();
     const refreshedDialog = page.getByRole("dialog", {
-      name: `Lỗi và evidence ngày ${businessDate}`,
+      name: `Lỗi và ảnh minh chứng ngày ${businessDate}`,
     });
     await expect(refreshedDialog.getByText(`Đi muộn E2E ${suffix}`, { exact: true })).toBeVisible();
     await expect(refreshedDialog.getByText(/^50\.000/)).toBeVisible();
@@ -382,20 +381,21 @@ test("GM publish rule và ghi nhiều lỗi từ hồ sơ nhân viên", async ({
     await refreshedDialog.getByRole("button", { name: "Hủy lỗi" }).click();
     await expect.poll(() => cancelRequestCount).toBe(1);
     expect(cancelReason).toBeUndefined();
-    await expect(refreshedDialog).toHaveCount(0);
+    await expect(refreshedDialog.getByText("Đã hủy", { exact: true })).toBeVisible();
+    await refreshedDialog.getByRole("button", { name: "Đóng" }).click();
     await expect(
       row.getByRole("button", {
-        name: `Mở lỗi và evidence ngày ${businessDate}, 0 lỗi hiện hành`,
+        name: `Mở lỗi và ảnh minh chứng ngày ${businessDate}, 0 lỗi hiện hành`,
       }),
     ).toBeVisible();
 
     await row
       .getByRole("button", {
-        name: `Mở lỗi và evidence ngày ${businessDate}, 0 lỗi hiện hành`,
+        name: `Mở lỗi và ảnh minh chứng ngày ${businessDate}, 0 lỗi hiện hành`,
       })
-      .press("Enter");
+      .click();
     const historyDialog = page.getByRole("dialog", {
-      name: `Lỗi và evidence ngày ${businessDate}`,
+      name: `Lỗi và ảnh minh chứng ngày ${businessDate}`,
     });
     await expect(historyDialog.getByText(`Đi muộn E2E ${suffix}`, { exact: true })).toBeVisible();
     await expect(historyDialog.getByText("Đã hủy", { exact: true })).toBeVisible();
@@ -450,7 +450,7 @@ test("GM sửa branch overview và dữ liệu phản ánh về employee sheet",
       staffId: staff.data.id,
       branchId: branch.data.id,
       assignmentType: "MEMBER",
-      attendanceMachineCode: `OVM${suffix}`,
+      attendanceMachineCode: `MO${suffix}`,
       effectiveFrom: businessDate,
       effectiveTo: null,
     },
@@ -504,7 +504,7 @@ test("GM sửa branch overview và dữ liệu phản ánh về employee sheet",
 
   const revenue = page.getByLabel(`Số xu OV${suffix} ${businessDate}`);
   const live = page.getByLabel(`Live phút OV${suffix} ${businessDate}`);
-  await expect(revenue).toHaveValue("100000");
+  await expect(revenue).toHaveValue("100.000");
   const [revenueBox, liveBox] = await Promise.all([revenue.boundingBox(), live.boundingBox()]);
   expect(revenueBox).not.toBeNull();
   expect(liveBox).not.toBeNull();

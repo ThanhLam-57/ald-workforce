@@ -1,6 +1,7 @@
 import { AUTH_ROLES } from "@ald/domain";
 import { z } from "zod";
 
+export * from "./branch-sales-kpi.js";
 export * from "./revenue-leaderboard.js";
 
 const trimmedText = (label: string, max: number) =>
@@ -8,11 +9,22 @@ const trimmedText = (label: string, max: number) =>
 
 export const idSchema = z.uuid();
 export const reasonSchema = trimmedText("Lý do", 500);
-const moneyAmountSchema = z
-  .string()
-  .trim()
-  .regex(/^\d+$/, "Số tiền phải là số nguyên không âm.")
-  .refine((value) => BigInt(value) <= 9_223_372_036_854_775_807n, "Số tiền vượt giới hạn lưu trữ.");
+const MAX_STORED_BIGINT = 9_223_372_036_854_775_807n;
+
+// Zod vẫn chạy refine sau khi regex báo lỗi, nên phải dừng ở regex ("abort") trước khi gọi
+// BigInt(); nếu không chuỗi như "1.500.000" ném SyntaxError và API trả 500 thay vì 400.
+function storedIntegerSchema(formatMessage: string, rangeMessage: string) {
+  return z
+    .string()
+    .trim()
+    .regex(/^\d+$/, { error: formatMessage, abort: true })
+    .refine((value) => BigInt(value) <= MAX_STORED_BIGINT, rangeMessage);
+}
+
+const moneyAmountSchema = storedIntegerSchema(
+  "Số tiền phải là số nguyên không âm.",
+  "Số tiền vượt giới hạn lưu trữ.",
+);
 
 const nullableText = (max: number) => z.string().trim().max(max).nullable().optional();
 const attendanceMachineCodeSchema = z
@@ -53,7 +65,7 @@ const bankAccountNumberSchema = z
   .nullable()
   .optional();
 const httpUrlSchema = z
-  .url()
+  .url("Liên kết không hợp lệ, ví dụ https://facebook.com/ten.")
   .max(500)
   .refine((value) => /^https?:\/\//i.test(value), "Liên kết phải dùng http hoặc https.")
   .nullable()
@@ -78,7 +90,7 @@ const staffFieldsSchema = z.object({
   fullName: trimmedText("Họ tên", 120),
   streamingAlias: z.string().trim().max(120).nullable().optional(),
   tiktokChannelId: tiktokChannelIdSchema,
-  email: z.email().nullable().optional(),
+  email: z.email("Email không đúng định dạng.").nullable().optional(),
   phone: nullableText(30),
   dateOfBirth: dateOfBirthSchema,
   citizenIdNumber: citizenIdNumberSchema,
@@ -656,11 +668,6 @@ export type AdminUserDto = Readonly<{
   updatedAt: string;
 }>;
 
-export const loginSchema = z.object({
-  identifier: trimmedText("Email hoặc tên đăng nhập", 320),
-  password: z.string().min(1).max(128),
-});
-
 export const passwordChangeSchema = z
   .object({
     currentPassword: z.string().min(1).max(128),
@@ -681,23 +688,15 @@ const workUnitsSchema = z
   .regex(/^\d{1,2}(\.\d{1,2})?$/, "Số công phải là số không âm, tối đa 2 chữ số thập phân.")
   .refine((value) => Number(value) <= 10, "Số công không được vượt quá 10.");
 
-const revenueAmountSchema = z
-  .string()
-  .trim()
-  .regex(/^\d+$/, "Doanh số phải là số nguyên không âm.")
-  .refine(
-    (value) => BigInt(value) <= 9_223_372_036_854_775_807n,
-    "Doanh số vượt giới hạn lưu trữ.",
-  );
+const revenueAmountSchema = storedIntegerSchema(
+  "Doanh số phải là số nguyên không âm.",
+  "Doanh số vượt giới hạn lưu trữ.",
+);
 
-const penaltyAmountSchema = z
-  .string()
-  .trim()
-  .regex(/^\d+$/, "Tiền phạt phải là số nguyên không âm.")
-  .refine(
-    (value) => BigInt(value) <= 9_223_372_036_854_775_807n,
-    "Tiền phạt vượt giới hạn lưu trữ.",
-  );
+const penaltyAmountSchema = storedIntegerSchema(
+  "Tiền phạt phải là số nguyên không âm.",
+  "Tiền phạt vượt giới hạn lưu trữ.",
+);
 
 const jsonObjectSchema = z.record(z.string(), z.unknown());
 
@@ -906,6 +905,11 @@ export const managerKpiPublishSchema = z.object({
 });
 
 export const managerKpiSettingUpdateSchema = z.object({
+  enabled: z.boolean(),
+  version: z.number().int().positive(),
+});
+
+export const payslipSelfServiceSettingUpdateSchema = z.object({
   enabled: z.boolean(),
   version: z.number().int().positive(),
 });
@@ -1392,7 +1396,7 @@ export const levelProposalConfirmSchema = z.object({
 const signedMoneyAmountSchema = z
   .string()
   .trim()
-  .regex(/^-?\d+$/, "Số tiền phải là số nguyên VND.")
+  .regex(/^-?\d+$/, { error: "Số tiền phải là số nguyên VND.", abort: true })
   .refine((value) => {
     const amount = BigInt(value);
     return amount >= -9_223_372_036_854_775_808n && amount <= 9_223_372_036_854_775_807n;
@@ -2534,6 +2538,11 @@ export type ManagerKpiSettingDto = Readonly<{
   version: number;
 }>;
 
+export type PayslipSelfServiceSettingDto = Readonly<{
+  enabled: boolean;
+  version: number;
+}>;
+
 export const importTemplateSchema = z.enum([
   "BRANCHES",
   "STAFF",
@@ -2872,6 +2881,9 @@ export type ManagerKpiCreateInput = z.infer<typeof managerKpiCreateSchema>;
 export type ManagerKpiUpdateInput = z.infer<typeof managerKpiUpdateSchema>;
 export type ManagerKpiPublishInput = z.infer<typeof managerKpiPublishSchema>;
 export type ManagerKpiSettingUpdateInput = z.infer<typeof managerKpiSettingUpdateSchema>;
+export type PayslipSelfServiceSettingUpdateInput = z.infer<
+  typeof payslipSelfServiceSettingUpdateSchema
+>;
 export type PenaltyRuleSetCreateInput = z.infer<typeof penaltyRuleSetCreateSchema>;
 export type PenaltyRuleDraftCreateInput = z.infer<typeof penaltyRuleDraftCreateSchema>;
 export type PenaltyRuleDraftUpdateInput = z.infer<typeof penaltyRuleDraftUpdateSchema>;

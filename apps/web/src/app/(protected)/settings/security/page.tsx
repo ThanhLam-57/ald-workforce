@@ -9,27 +9,25 @@ export default async function SecuritySettingsPage() {
 
   return (
     <>
-      <PageHeader
-        description="Cập nhật mật khẩu và tăng cường bảo vệ tài khoản của bạn."
-        eyebrow="Cài đặt cá nhân"
-        title="Bảo mật tài khoản"
-      />
-      <div className="grid items-start gap-6 xl:grid-cols-2">
-        <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-          <h2 className="text-lg font-semibold">Đổi mật khẩu</h2>
-          <p className="mt-1 text-sm text-slate-600">
-            Mật khẩu mới cần đủ độ mạnh và khác mật khẩu đang sử dụng.
+      <PageHeader title="Bảo mật tài khoản" />
+      <div className="mt-5 grid items-start gap-x-12 gap-y-10 lg:grid-cols-2">
+        <section className="max-w-xl">
+          <h2 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">Đổi mật khẩu</h2>
+          <p className="mt-3 text-sm text-slate-600">
+            Mật khẩu mới dài ít nhất 12 ký tự và khác mật khẩu đang dùng.
           </p>
           <ChangePasswordForm />
         </section>
         {actor.role === "GENERAL_MANAGER" ? (
           <TwoFactorSettings enabled={Boolean(actor.twoFactorEnabled)} />
         ) : (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-            <h2 className="text-lg font-semibold">Xác thực hai lớp</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-600">
-              Tính năng 2FA hiện được áp dụng cho tài khoản Tổng quản lý. Tài khoản của bạn vẫn được
-              bảo vệ bằng phiên đăng nhập bảo mật và chính sách mật khẩu mạnh.
+          <section className="max-w-xl">
+            <h2 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+              Xác thực hai lớp
+            </h2>
+            <p className="mt-3 text-sm leading-6 text-slate-600">
+              Hiện chỉ tài khoản Tổng quản lý dùng được tính năng này. Hãy đặt mật khẩu mạnh và
+              không dùng chung tài khoản.
             </p>
           </section>
         )}

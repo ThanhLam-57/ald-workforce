@@ -1,21 +1,19 @@
 import { PayrollWorkspace } from "@/app/dashboard/payroll-workspace";
+import { PayslipSelfServiceToggle } from "@/app/dashboard/payslip-self-service-toggle";
 
-import { listPayrollBranches } from "@/server/payroll-service";
+import { getPayslipSelfServiceSetting, listPayrollBranches } from "@/server/payroll-service";
 
-import { PageHeader } from "../page-header";
 import { requirePageActor } from "../page-access";
 
 export default async function PayrollPage() {
   const actor = await requirePageActor(["GENERAL_MANAGER"]);
-  const branches = await listPayrollBranches(actor);
+  const [branches, selfServiceSetting] = await Promise.all([
+    listPayrollBranches(actor),
+    getPayslipSelfServiceSetting(actor),
+  ]);
 
   return (
     <>
-      <PageHeader
-        description="Chọn kỳ lương, cơ sở và nhân viên để chấm lương, điều chỉnh và gửi phiếu."
-        eyebrow="Vận hành tài chính"
-        title="Payroll"
-      />
       <PayrollWorkspace
         branches={branches.map((branch) => ({
           id: branch.id,
@@ -24,6 +22,7 @@ export default async function PayrollPage() {
         }))}
         canManagePayroll
       />
+      <PayslipSelfServiceToggle initialSetting={selfServiceSetting} />
     </>
   );
 }

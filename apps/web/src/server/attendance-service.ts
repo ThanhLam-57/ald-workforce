@@ -25,7 +25,7 @@ import {
 } from "@ald/domain";
 
 import { systemAuditReason } from "./audit-service";
-import { parseBusinessDate, toBusinessDate } from "./business-date";
+import { parseBusinessDate } from "./business-date";
 import { createEvidenceViewUrl } from "./object-storage";
 import type { RequestMetadata } from "./request-metadata";
 import { activateDueSimpleRules } from "./simple-rule-service";
@@ -552,43 +552,6 @@ function monthBounds(month: string) {
   const end = parseBusinessDate(last.businessDate);
   end.setUTCDate(end.getUTCDate() + 1);
   return { days, start, end };
-}
-
-export async function listAttendanceStaff(actor: ActorContext, now: Date) {
-  requirePermission(actor, "attendance:read");
-  const businessDate = toBusinessDate(now);
-  return prisma.staffMember.findMany({
-    where: {
-      companyId: actor.companyId,
-      archivedAt: null,
-      assignments: {
-        some: {
-          archivedAt: null,
-          effectiveFrom: { lte: businessDate },
-          OR: [{ effectiveTo: null }, { effectiveTo: { gt: businessDate } }],
-          ...(actor.role === "TRAINING_MANAGER"
-            ? {
-                assignmentType: "MEMBER",
-                branchId: { in: [...actor.activeBranchIds] },
-              }
-            : {}),
-        },
-      },
-      ...(actor.role === "TRAINING_MANAGER"
-        ? {
-            ...(actor.staffId ? { id: { not: actor.staffId } } : {}),
-            OR: [{ user: { is: null } }, { user: { is: { role: "LIVE_EMPLOYEE" } } }],
-          }
-        : {}),
-    },
-    select: {
-      id: true,
-      staffCode: true,
-      fullName: true,
-      jobTitle: true,
-    },
-    orderBy: [{ staffCode: "asc" }],
-  });
 }
 
 export async function getAttendanceFilterOptions(

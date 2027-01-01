@@ -67,7 +67,8 @@ test("tài khoản do GM tạo dùng được hệ thống và vẫn có thể �
 test("manager A không đọc record, report, payroll hoặc file của branch B bằng ID trực tiếp", async ({
   page,
 }) => {
-  const month = businessMonth();
+  // Attendance, violation và evidence mẫu nằm trong đúng tháng đã seed.
+  const month = process.env.SEED_PAYROLL_MONTH ?? businessMonth();
   const branchesResponse = await page.request.get("/api/branches");
   const staffResponse = await page.request.get("/api/staff");
   expect(branchesResponse.ok()).toBe(true);

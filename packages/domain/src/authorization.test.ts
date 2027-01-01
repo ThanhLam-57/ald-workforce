@@ -32,6 +32,8 @@ describe("Training Manager permission matrix", () => {
     "company-report:read",
     "rule:read",
     "manager-kpi:read",
+    "branch-sales-kpi:plan:read",
+    "branch-sales-kpi:report:read",
   ])("allows %s", (action) => {
     expect(can(manager, action)).toBe(true);
   });
@@ -45,6 +47,9 @@ describe("Training Manager permission matrix", () => {
     "payroll:export",
     "rule:write",
     "manager-kpi:write",
+    "branch-sales-kpi:policy:read",
+    "branch-sales-kpi:policy:write",
+    "branch-sales-kpi:plan:write",
     "import:read",
     "import:write",
     "export-center:read",

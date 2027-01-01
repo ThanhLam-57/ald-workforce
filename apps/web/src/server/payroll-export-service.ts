@@ -69,7 +69,7 @@ async function employeeSelfServiceEnabled(actor: ActorContext): Promise<void> {
     select: { id: true },
   });
   if (!enabled || !actor.staffId) {
-    throw new DomainError("FORBIDDEN", "Self-service chưa được bật.");
+    throw new DomainError("FORBIDDEN", "Công ty chưa mở tính năng xem phiếu lương trực tuyến.");
   }
 }
 

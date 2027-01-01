@@ -59,14 +59,21 @@ export function TwoFactorSettings({ enabled: initialEnabled }: { enabled: boolea
   }
 
   return (
-    <details className="mt-6 rounded-2xl border border-slate-200 bg-white p-5">
-      <summary className="cursor-pointer font-semibold">
-        Bảo mật tài khoản · 2FA {enabled ? "đang bật" : "chưa bật"}
-      </summary>
-      <div className="mt-4 max-w-2xl space-y-4 text-sm">
+    <section className="max-w-xl">
+      <h2 className="flex flex-wrap items-center justify-between gap-2 border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+        Xác thực hai lớp
+        <span
+          className={`rounded-full px-3 py-1 text-[0.8125rem] ${
+            enabled ? "bg-brand-100 text-brand-800" : "bg-amber-100 text-amber-900"
+          }`}
+        >
+          {enabled ? "Đang bật" : "Chưa bật"}
+        </span>
+      </h2>
+      <div className="mt-3 space-y-4 text-sm">
         <p className="text-slate-600">
-          Dùng ứng dụng tạo mã TOTP. Lưu mã dự phòng ở nơi an toàn, không đưa vào ghi chú chung hoặc
-          ticket hỗ trợ.
+          Khi đăng nhập cần thêm mã 6 chữ số từ ứng dụng như Google Authenticator. Hãy cất mã dự
+          phòng ở nơi riêng, không gửi cho người khác.
         </p>
         {!totpUri ? (
           <form className="flex flex-wrap items-end gap-3" onSubmit={enabled ? undefined : enable}>
@@ -82,19 +89,24 @@ export function TwoFactorSettings({ enabled: initialEnabled }: { enabled: boolea
               />
             </label>
             {enabled ? (
-              <Button disabled={pending || !password} onClick={() => void disable()} type="button">
-                Tắt 2FA
+              <Button
+                disabled={pending || !password}
+                onClick={() => void disable()}
+                type="button"
+                variant="secondary"
+              >
+                Tắt xác thực hai lớp
               </Button>
             ) : (
-              <Button disabled={pending} type="submit">
-                Bật 2FA
+              <Button disabled={pending} type="submit" variant="secondary">
+                Bật xác thực hai lớp
               </Button>
             )}
           </form>
         ) : (
           <>
             <div className="rounded-lg bg-slate-50 p-4">
-              <p className="font-medium">URI cấu hình TOTP</p>
+              <p className="font-medium">Mã cài đặt, dán vào ứng dụng xác thực</p>
               <code className="mt-2 block break-all text-xs">{totpUri}</code>
             </div>
             <form className="flex flex-wrap items-end gap-3" onSubmit={verify}>
@@ -117,7 +129,7 @@ export function TwoFactorSettings({ enabled: initialEnabled }: { enabled: boolea
             </form>
             {backupCodes.length ? (
               <div className="rounded-lg border border-amber-200 bg-amber-50 p-4">
-                <p className="font-medium text-amber-900">Mã dự phòng — chỉ hiển thị lúc này</p>
+                <p className="font-medium text-amber-900">Mã dự phòng, chỉ hiện một lần này</p>
                 <div className="mt-2 grid grid-cols-2 gap-1 font-mono text-xs">
                   {backupCodes.map((backupCode) => (
                     <span key={backupCode}>{backupCode}</span>
@@ -129,6 +141,6 @@ export function TwoFactorSettings({ enabled: initialEnabled }: { enabled: boolea
         )}
         {error ? <p className="rounded-lg bg-red-50 p-3 text-red-700">{error}</p> : null}
       </div>
-    </details>
+    </section>
   );
 }

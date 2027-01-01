@@ -23,6 +23,8 @@ import { postAttendanceBatch } from "./attendance-batch-client";
 import { AttendanceMachineImportDialog } from "./attendance-machine-import-dialog";
 import { attendanceMachineImportBlockedReason } from "./attendance-machine-import-view";
 import { AttendanceViolations } from "./attendance-violations";
+import { IntegerInput } from "./integer-input";
+import { isIntegerInputValue } from "./integer-input-value";
 
 type SaveState = "idle" | "dirty" | "saving" | "saved" | "error" | "conflict";
 type BatchSaveState = "idle" | "saving" | "saved" | "error";
@@ -56,13 +58,11 @@ type ApiPayload = Readonly<{
   }>;
 }>;
 
-const weekdayLabels = ["Chủ nhật", "Thứ 2", "Thứ 3", "Thứ 4", "Thứ 5", "Thứ 6", "Thứ 7"] as const;
+const weekdayShortLabels = ["CN", "T2", "T3", "T4", "T5", "T6", "T7"] as const;
 
-const saveLabels: Record<SaveState, string> = {
-  idle: "Chưa nhập",
-  dirty: "Chờ lưu",
+/** Chỉ báo những trạng thái cần chú ý; ô đã sửa được tô vàng riêng. */
+const saveLabels: Partial<Record<SaveState, string>> = {
   saving: "Đang lưu…",
-  saved: "Đã lưu",
   error: "Lỗi lưu",
   conflict: "Xung đột",
 };
@@ -134,6 +134,28 @@ function editableDay(day: AttendanceMonthDayDto): EditableDay {
     penaltyOverridden:
       record?.penaltyOverrideAmount !== null && record?.penaltyOverrideAmount !== undefined,
   };
+}
+
+/** So ô đang nhập với dữ liệu đã lưu để tô vàng đúng ô vừa sửa. */
+function changedFields(day: EditableDay): ReadonlySet<keyof EditableDay> {
+  if (!["dirty", "error", "saving", "conflict"].includes(day.saveState)) return new Set();
+  const saved = {
+    checkInTime: displayTime(day.record?.checkInAt ?? null),
+    checkOutTime: displayTime(day.record?.checkOutAt ?? null),
+    workUnits: day.record?.workUnits ?? "0",
+    overtimeDuration: formatDurationMinutes(day.record?.overtimeMinutes ?? 0),
+    actualLiveDuration: formatDurationMinutes(day.record?.actualLiveMinutes ?? 0),
+    revenueAmount: day.record?.revenueAmount ?? "0",
+    note: day.record?.note ?? "",
+    penaltyAmount: day.record?.penaltyOverrideAmount ?? day.calculatedPenaltyTotal,
+  } as const;
+  return new Set(
+    (Object.keys(saved) as (keyof typeof saved)[]).filter((field) => saved[field] !== day[field]),
+  );
+}
+
+function formatNumber(value: bigint | number): string {
+  return new Intl.NumberFormat("vi-VN").format(value);
 }
 
 function errorMessage(payload: ApiPayload, fallback: string): string {
@@ -261,6 +283,30 @@ export function AttendanceWorkspace({
     () => days.reduce((total, day) => total + penaltyDraftValue(day.penaltyAmount), 0n),
     [days],
   );
+  const monthTotals = useMemo(
+    () => ({
+      liveMinutes: days.reduce(
+        (total, day) => total + (parseDurationMinutes(day.actualLiveDuration) ?? 0),
+        0,
+      ),
+      overtimeMinutes: days.reduce(
+        (total, day) => total + (parseDurationMinutes(day.overtimeDuration) ?? 0),
+        0,
+      ),
+      // Công là bội số 0,25 nên cộng số thực không lệch.
+      workUnits: days.reduce((total, day) => total + (Number(day.workUnits) || 0), 0),
+      revenue: days.reduce((total, day) => total + penaltyDraftValue(day.revenueAmount), 0n),
+    }),
+    [days],
+  );
+  const pendingDates = useMemo(
+    () =>
+      days
+        .filter((day) => day.saveState === "dirty" || day.saveState === "error")
+        .map((day) => displayDate(day.businessDate).slice(0, 5)),
+    [days],
+  );
+  const staffIndex = staff.findIndex((person) => person.id === staffId);
   const selectedBranch = useMemo(
     () => branches.find((branch) => branch.id === branchId) ?? null,
     [branchId, branches],
@@ -286,7 +332,7 @@ export function AttendanceWorkspace({
   });
   const violationInteractionBlockedReason =
     pendingCount > 0 || conflictCount > 0 || isAnySaving
-      ? "Hãy lưu hoặc xử lý toàn bộ thay đổi chấm công trước khi mở lỗi và evidence."
+      ? "Hãy lưu hoặc xử lý toàn bộ thay đổi chấm công trước khi ghi lỗi."
       : null;
   const shouldGuardUnsavedChanges = pendingCount > 0 || conflictCount > 0 || isAnySaving;
 
@@ -383,6 +429,10 @@ export function AttendanceWorkspace({
         invalidDates.set(day.businessDate, "Tiền phạt phải là số nguyên không âm.");
         return [];
       }
+      if (!isIntegerInputValue(day.revenueAmount || "0")) {
+        invalidDates.set(day.businessDate, "Doanh số phải là số nguyên không âm, ví dụ 1.500.000.");
+        return [];
+      }
       const spansNextDay = isNextDayCheckout(day.checkInTime, day.checkOutTime);
       const hasWorkedValues =
         day.checkInTime !== "" ||
@@ -428,13 +478,13 @@ export function AttendanceWorkspace({
         return next;
       });
       setBatchSaveState("error");
-      setBatchMessage(`Có ${invalidDates.size} dòng chưa đúng định dạng thời lượng.`);
+      setBatchMessage(`Có ${invalidDates.size} ngày nhập chưa đúng, xem lỗi ở từng dòng.`);
       return false;
     }
 
     batchSaving.current = true;
     setBatchSaveState("saving");
-    setBatchMessage(`Đang lưu ${targets.length} dòng…`);
+    setBatchMessage(`Đang lưu ${targets.length} ngày…`);
     setDays((current) => {
       const targetDates = new Set(targets.map((day) => day.businessDate));
       const next = current.map((day) =>
@@ -466,8 +516,7 @@ export function AttendanceWorkspace({
             return {
               ...day,
               saveState: response.status === 409 ? ("dirty" as const) : ("error" as const),
-              message:
-                response.status === 409 ? "Batch đã hoàn tác; dòng này chưa được lưu." : message,
+              message: response.status === 409 ? "Chưa lưu vì có ngày khác bị xung đột." : message,
             };
           });
           daysRef.current = next;
@@ -476,7 +525,7 @@ export function AttendanceWorkspace({
         setBatchSaveState("error");
         setBatchMessage(
           response.status === 409
-            ? `Có ${Math.max(conflicts.size, 1)} dòng conflict. Chưa có thay đổi nào được lưu.`
+            ? `Có ${Math.max(conflicts.size, 1)} ngày bị người khác sửa. Chưa có thay đổi nào được lưu.`
             : message,
         );
         return false;
@@ -489,7 +538,7 @@ export function AttendanceWorkspace({
       daysRef.current = nextDays;
       setAutomaticWarnings(result.automaticViolationSummary.warnings);
       setBatchSaveState("saved");
-      setBatchMessage(`Đã lưu ${result.savedCount} dòng.`);
+      setBatchMessage(`Đã lưu ${result.savedCount} ngày.`);
       return true;
     } catch (error) {
       const message = error instanceof Error ? error.message : "Không thể lưu bảng chấm công.";
@@ -575,7 +624,7 @@ export function AttendanceWorkspace({
         const payload = (await response.json()) as ApiPayload;
         if (!response.ok) {
           if (response.status === 403) setPermissionDenied(true);
-          throw new Error(errorMessage(payload, "Không thể tải attendance."));
+          throw new Error(errorMessage(payload, "Không thể tải bảng chấm công."));
         }
         const nextDataset = payload.data as AttendanceMonthDto;
         const nextDays = nextDataset.days.map(editableDay);
@@ -587,7 +636,7 @@ export function AttendanceWorkspace({
         if (error instanceof DOMException && error.name === "AbortError") return;
         setDataset(null);
         setDays([]);
-        setLoadError(error instanceof Error ? error.message : "Không thể tải attendance.");
+        setLoadError(error instanceof Error ? error.message : "Không thể tải bảng chấm công.");
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -689,13 +738,29 @@ export function AttendanceWorkspace({
     );
     if (unsettled.length === 0) return true;
     if (unsettled.some((day) => day.saveState === "conflict")) {
-      window.alert("Hãy xử lý các dòng xung đột trước khi chuyển cơ sở, nhân viên hoặc tháng.");
+      window.alert("Hãy xử lý các ngày xung đột trước khi chuyển cơ sở, nhân viên hoặc tháng.");
       return false;
     }
     window.alert(
-      `Còn ${unsettled.length} dòng chưa lưu. Hãy bấm “Lưu thay đổi” trước khi chuyển cơ sở, nhân viên hoặc tháng.`,
+      `Còn ${unsettled.length} ngày chưa lưu. Hãy bấm “Lưu thay đổi” trước khi chuyển cơ sở, nhân viên hoặc tháng.`,
     );
     return false;
+  }
+
+  function discardChanges() {
+    const count = daysRef.current.filter((day) =>
+      ["dirty", "error", "conflict"].includes(day.saveState),
+    ).length;
+    if (count === 0 || batchSaving.current) return;
+    if (!window.confirm(`Bỏ thay đổi chưa lưu của ${count} ngày? Dữ liệu đã lưu giữ nguyên.`)) {
+      return;
+    }
+    setBatchSaveState("idle");
+    setBatchMessage(null);
+    // Tải lại từ máy chủ để dòng xung đột cũng về đúng phiên bản mới nhất.
+    setDays([]);
+    daysRef.current = [];
+    refreshAttendance();
   }
 
   async function changeBranch(nextBranchId: string) {
@@ -741,7 +806,7 @@ export function AttendanceWorkspace({
 
   function handleMachineImportComplete() {
     setBatchSaveState("saved");
-    setBatchMessage("Đã import Giờ vào/Giờ ra và cập nhật bảng chấm công.");
+    setBatchMessage("Đã nhập giờ vào, giờ ra và cập nhật bảng chấm công.");
     refreshAttendance();
   }
 
@@ -822,38 +887,16 @@ export function AttendanceWorkspace({
   }
 
   return (
-    <section className="flex min-h-[38rem] min-w-0 max-w-full flex-1 flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white p-4 xl:min-h-0">
-      <div className="flex flex-none flex-wrap items-start justify-between gap-3">
-        <div>
-          <h2 className="text-xl font-semibold">Attendance & Live theo tháng</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Thời lượng HH:mm · check-out sớm hơn check-in tự tính là ca qua ngày · chỉ lưu khi bấm
-            “Lưu thay đổi” · ngày nghiệp vụ Asia/Ho_Chi_Minh
-          </p>
-        </div>
-        <div className="flex gap-2">
-          <Button
-            onClick={() => setView("daily")}
-            type="button"
-            variant={view === "daily" ? "primary" : "secondary"}
-          >
-            Hồ sơ ngày
-          </Button>
-          <Button
-            onClick={() => setView("monthly")}
-            type="button"
-            variant={view === "monthly" ? "primary" : "secondary"}
-          >
-            Lưới tháng
-          </Button>
-        </div>
-      </div>
-
-      <div className="mt-4 grid flex-none gap-3 md:grid-cols-2 xl:grid-cols-[minmax(10rem,0.8fr)_minmax(14rem,1.2fr)_10rem_minmax(16rem,1.5fr)_auto]">
-        <label className="grid gap-1 text-sm">
+    <section className="flex min-w-0 max-w-full flex-col xl:-my-5 xl:h-[calc(100dvh-3.8125rem)] xl:min-h-[34rem] xl:pt-4">
+      <div className="flex flex-none flex-wrap items-end gap-x-4 gap-y-3">
+        <h1 className="w-full text-[1.75rem] font-bold leading-10 tracking-tight xl:w-auto">
+          Chấm công
+        </h1>
+        <label className="grid min-w-0 flex-1 basis-40 gap-1 text-[0.8125rem] text-slate-500 md:max-w-56 xl:max-w-44 2xl:max-w-64">
           Cơ sở
           <select
-            aria-label="Cơ sở attendance"
+            aria-label="Chọn cơ sở"
+            className="h-11 text-[0.9375rem] font-medium text-slate-900"
             disabled={optionsLoading || branches.length === 0}
             onChange={(event) => void changeBranch(event.target.value)}
             value={branchId}
@@ -867,54 +910,73 @@ export function AttendanceWorkspace({
             ))}
           </select>
         </label>
-        <label className="grid gap-1 text-sm">
-          Nhân viên
-          <select
-            aria-label="Nhân viên attendance"
-            disabled={optionsLoading || staff.length === 0}
-            onChange={(event) => void changeStaff(event.target.value)}
-            value={staffId}
-          >
-            {staff.length === 0 ? <option value="">Chưa có nhân viên Live</option> : null}
-            {staff.map((person) => (
-              <option key={person.id} value={person.id}>
-                {person.staffCode} — {person.fullName} ({person.jobTitle}) · Mã máy:{" "}
-                {person.attendanceMachineCode ?? "Chưa có"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="grid gap-1 text-sm">
+        <div className="flex min-w-0 flex-[2] basis-72 items-end gap-1.5 md:max-w-md xl:basis-80">
+          <label className="grid min-w-0 flex-1 gap-1 text-[0.8125rem] text-slate-500">
+            {staffIndex >= 0 ? `Nhân viên (${staffIndex + 1}/${staff.length})` : "Nhân viên"}
+            <select
+              aria-label="Chọn nhân viên"
+              className="h-11 w-full text-[0.9375rem] font-medium text-slate-900"
+              disabled={optionsLoading || staff.length === 0}
+              onChange={(event) => void changeStaff(event.target.value)}
+              value={staffId}
+            >
+              {staff.length === 0 ? <option value="">Chưa có nhân viên Live</option> : null}
+              {staff.map((person) => (
+                <option key={person.id} value={person.id}>
+                  {person.fullName}, {person.staffCode}
+                </option>
+              ))}
+            </select>
+          </label>
+          {([-1, 1] as const).map((step) => {
+            const target = staffIndex < 0 ? undefined : staff[staffIndex + step];
+            return (
+              <button
+                aria-label={step < 0 ? "Nhân viên trước" : "Nhân viên sau"}
+                className="grid size-11 shrink-0 place-items-center rounded-lg border border-slate-300 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                disabled={!target || optionsLoading || isAnySaving}
+                key={step}
+                onClick={() => target && void changeStaff(target.id)}
+                title={target?.fullName}
+                type="button"
+              >
+                <svg aria-hidden className="size-4" fill="none" viewBox="0 0 16 16">
+                  <path
+                    d={step < 0 ? "M10 3 5 8l5 5" : "m6 3 5 5-5 5"}
+                    stroke="currentColor"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth="1.8"
+                  />
+                </svg>
+              </button>
+            );
+          })}
+        </div>
+        <label className="grid w-40 gap-1 text-[0.8125rem] text-slate-500">
           Tháng
           <input
-            aria-label="Tháng attendance"
+            aria-label="Chọn tháng"
+            className="h-11 text-[0.9375rem] font-medium text-slate-900"
             disabled={optionsLoading}
             onChange={(event) => void changeMonth(event.target.value)}
             type="month"
             value={month}
           />
         </label>
-        <div className="flex flex-wrap items-end gap-2">
+        <div className="flex flex-wrap gap-2.5 md:ml-auto">
           <Button
-            className="w-full whitespace-nowrap xl:w-auto"
+            className="min-h-11 whitespace-nowrap"
             disabled={machineImportBlockedReason !== null}
             onClick={openMachineImport}
-            title={machineImportBlockedReason ?? "Import Giờ vào/Giờ ra từ file XLSX"}
+            title={machineImportBlockedReason ?? "Nhập giờ vào, giờ ra từ file XLSX"}
             type="button"
             variant="secondary"
           >
-            Import máy chấm công
+            Nhập từ máy chấm công
           </Button>
           <Button
-            className="w-full whitespace-nowrap xl:w-auto"
-            disabled={pendingCount === 0 || isAnySaving || optionsLoading || conflictCount > 0}
-            onClick={() => void saveAll()}
-            type="button"
-          >
-            {isAnySaving ? "Đang lưu…" : "Lưu thay đổi"}
-          </Button>
-          <Button
-            className="w-full whitespace-nowrap xl:w-auto"
+            className="min-h-11 whitespace-nowrap"
             disabled={!dataset || loading || optionsLoading || isAnySaving || reconcilePending}
             onClick={printAttendance}
             title={
@@ -925,69 +987,82 @@ export function AttendanceWorkspace({
             type="button"
             variant="secondary"
           >
-            In phiếu chấm công
+            In phiếu
           </Button>
         </div>
       </div>
 
-      <div className="mt-3 flex flex-none flex-wrap items-center justify-between gap-2 text-sm">
-        <div>
-          <p className="text-slate-600">
-            {dataset
-              ? `${dataset.staff.staffCode} — ${dataset.staff.fullName} · tổng thưởng ngày ${new Intl.NumberFormat("vi-VN").format(dailyRewardTotal)} ₫ · tổng phạt tháng ${new Intl.NumberFormat("vi-VN").format(penaltyTotal)} ₫`
-              : staffId
-                ? "Đang chuẩn bị dữ liệu…"
-                : "Cơ sở này chưa có nhân viên Live trong tháng đã chọn."}
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Mã máy chấm công:{" "}
-            <strong className="font-mono text-slate-700">
-              {dataset ? (attendanceMachineCode ?? "Chưa cấu hình") : "—"}
-            </strong>
-            {dataset && !attendanceMachineCode ? (
-              <>
-                {" "}
-                ·{" "}
-                <a className="font-medium text-sky-700 underline" href="/staff">
-                  Cập nhật trong hồ sơ nhân viên
-                </a>
-              </>
-            ) : null}
-          </p>
-          <p
-            aria-live="polite"
-            className={`mt-1 text-xs ${
-              batchSaveState === "error" ? "text-rose-700" : "text-slate-500"
-            }`}
+      <div className="mt-3 flex flex-none flex-wrap items-center justify-between gap-x-5 gap-y-2 text-sm">
+        <p className="text-slate-500">
+          {dataset ? (
+            <>
+              Mã máy chấm công:{" "}
+              <strong className="text-slate-900">{attendanceMachineCode ?? "chưa có"}</strong>
+              {attendanceMachineCode ? null : (
+                <>
+                  {" "}
+                  <a className="font-medium text-brand-700 underline" href="/staff">
+                    Cập nhật trong hồ sơ nhân viên
+                  </a>
+                </>
+              )}
+            </>
+          ) : staffId ? (
+            "Đang chuẩn bị dữ liệu…"
+          ) : (
+            "Cơ sở này chưa có nhân viên Live trong tháng đã chọn."
+          )}
+        </p>
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-2 max-md:[&>*]:min-h-11 max-md:[&>*]:items-center max-md:[&>a]:flex">
+          {staffId ? (
+            <>
+              <button
+                className="font-medium text-brand-700 underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={
+                  reconcilePending ||
+                  pendingCount > 0 ||
+                  conflictCount > 0 ||
+                  isAnySaving ||
+                  !dataset
+                }
+                onClick={() => void reconcileAutomaticViolations(true)}
+                type="button"
+              >
+                {reconcilePending ? "Đang tính…" : "Tính lại lỗi tự động"}
+              </button>
+              <a
+                className="font-medium text-brand-700 underline underline-offset-4"
+                href={`/api/exports/employee-error-report?staffId=${encodeURIComponent(staffId)}&month=${encodeURIComponent(month)}`}
+              >
+                Tải báo cáo lỗi
+              </a>
+            </>
+          ) : null}
+          <div
+            aria-label="Kiểu xem"
+            className="flex overflow-hidden rounded-lg border border-slate-300"
+            role="group"
           >
-            {batchMessage ??
-              (conflictCount > 0
-                ? `Có ${conflictCount} dòng xung đột cần xử lý.`
-                : pendingCount > 0
-                  ? `Còn ${pendingCount} dòng chưa lưu.`
-                  : "Đã lưu tất cả thay đổi.")}
-          </p>
-        </div>
-        {staffId ? (
-          <div className="flex flex-wrap items-center justify-end gap-3">
-            <button
-              className="font-medium text-sky-700 underline underline-offset-4 disabled:cursor-not-allowed disabled:opacity-50"
-              disabled={
-                reconcilePending || pendingCount > 0 || conflictCount > 0 || isAnySaving || !dataset
-              }
-              onClick={() => void reconcileAutomaticViolations(true)}
-              type="button"
-            >
-              {reconcilePending ? "Đang tính…" : "Tính lại lỗi tự động tháng này"}
-            </button>
-            <a
-              className="font-medium text-sky-700 underline underline-offset-4"
-              href={`/api/exports/employee-error-report?staffId=${encodeURIComponent(staffId)}&month=${encodeURIComponent(month)}`}
-            >
-              Xuất employee error report
-            </a>
+            {(
+              [
+                ["daily", "Nhập theo ngày"],
+                ["monthly", "Lưới tháng"],
+              ] as const
+            ).map(([value, label]) => (
+              <button
+                aria-pressed={view === value}
+                className={`min-h-8 px-3 font-medium ${
+                  view === value ? "bg-brand-100 text-brand-800" : "hover:bg-slate-100"
+                }`}
+                key={value}
+                onClick={() => setView(value)}
+                type="button"
+              >
+                {label}
+              </button>
+            ))}
           </div>
-        ) : null}
+        </div>
       </div>
 
       {reconcileError ? (
@@ -1014,7 +1089,7 @@ export function AttendanceWorkspace({
         <div className="mt-4 rounded-xl border border-rose-200 bg-rose-50 p-5 text-rose-800">
           {optionsError}
         </div>
-      ) : optionsLoading || loading ? (
+      ) : optionsLoading || (loading && days.length === 0) ? (
         <div
           aria-live="polite"
           className="mt-4 flex min-h-0 flex-1 items-center justify-center rounded-xl bg-slate-50 p-8 text-center"
@@ -1035,20 +1110,20 @@ export function AttendanceWorkspace({
         </div>
       ) : view === "monthly" ? (
         <div
-          className="attendance-grid-scroll mt-4 min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-xl border border-slate-200"
+          className="attendance-grid-scroll isolate mt-2 min-h-0 min-w-0 flex-1 overflow-auto overscroll-x-contain"
           data-testid="attendance-grid-scroll"
         >
           <table className="attendance-table min-w-max text-sm">
             <thead>
               <tr>
-                <th className="sticky left-0 top-0 z-50 min-w-52 bg-slate-100 shadow-[4px_0_6px_-4px_rgba(15,23,42,0.35)]">
+                <th className="sticky left-0 top-0 z-50 min-w-52 bg-white shadow-[4px_0_6px_-4px_rgba(15,23,42,0.35)]">
                   Nhân viên
                 </th>
                 {days.map((day) => (
                   <th className="min-w-20 text-center" key={day.businessDate}>
                     {day.businessDate.slice(8, 10)}
                     <span className="block text-xs font-normal text-slate-500">
-                      {weekdayLabels[day.dayOfWeek]?.replace("Thứ ", "T")}
+                      {weekdayShortLabels[day.dayOfWeek]}
                     </span>
                   </th>
                 ))}
@@ -1073,7 +1148,7 @@ export function AttendanceWorkspace({
                       </span>
                     ) : null}
                     {day.record && day.record.dailyReward.amount !== "0" ? (
-                      <span className="block text-xs font-medium text-emerald-700">
+                      <span className="block text-xs font-medium text-brand-700">
                         Thưởng{" "}
                         {new Intl.NumberFormat("vi-VN").format(
                           BigInt(day.record.dailyReward.amount),
@@ -1088,35 +1163,30 @@ export function AttendanceWorkspace({
         </div>
       ) : (
         <div
-          className="attendance-grid-scroll mt-4 min-h-0 min-w-0 flex-1 overflow-auto overscroll-contain rounded-xl border border-slate-200"
+          className="attendance-grid-scroll isolate mt-2 min-h-0 min-w-0 flex-1 overflow-auto overscroll-x-contain"
           data-testid="attendance-grid-scroll"
         >
-          <table className="attendance-table min-w-[1400px] text-sm">
+          <table className="attendance-table min-w-[1180px] text-sm">
             <thead>
               <tr>
-                <th className="sticky left-0 top-0 z-50 w-28 min-w-28 max-w-28 bg-slate-100">
-                  Ngày
-                </th>
-                <th className="sticky left-28 top-0 z-50 w-24 min-w-24 max-w-24 bg-slate-100 shadow-[4px_0_6px_-4px_rgba(15,23,42,0.35)]">
-                  Thứ
-                </th>
-                <th className="min-w-28">Check-in</th>
-                <th className="min-w-28">Check-out</th>
-                <th className="min-w-28">Thời lượng Live</th>
-                <th className="min-w-28">Thời lượng tăng ca</th>
-                <th className="min-w-24">Số công</th>
-                <th className="min-w-32">{revenueLabel}</th>
-                <th className="min-w-32">Thưởng ngày</th>
-                <th className="w-48 min-w-40 max-w-56">Lỗi & evidence</th>
-                <th className="min-w-28">Tiền phạt</th>
-                <th>Lưu</th>
-                <th className="min-w-64">Ghi chú</th>
+                <th className="left-0 !z-30 w-28 min-w-28 text-left">Ngày</th>
+                <th className="w-28 min-w-28 text-left">Giờ vào</th>
+                <th className="w-28 min-w-28 text-left">Giờ ra</th>
+                <th className="w-20 min-w-20 text-right">Live</th>
+                <th className="w-20 min-w-20 text-right">Tăng ca</th>
+                <th className="w-20 min-w-20 text-right">Công</th>
+                <th className="w-32 min-w-32 text-right">{revenueLabel}</th>
+                <th className="w-28 min-w-28 text-right">Thưởng</th>
+                <th className="w-40 min-w-36 text-left">Lỗi</th>
+                <th className="w-32 min-w-32 text-right">Tiền phạt</th>
+                <th className="min-w-40 text-left">Ghi chú</th>
               </tr>
             </thead>
             <tbody>
               {days.map((day, rowIndex) => {
-                const disabled = day.saveState === "saving";
-                const rowBackground = rowIndex % 2 === 0 ? "bg-white" : "bg-slate-50";
+                const disabled = loading || day.saveState === "saving";
+                const rowBackground = day.dayOfWeek === 0 ? "bg-slate-100" : "bg-white";
+                const changed = changedFields(day);
                 const grid = (column: number) => ({
                   "data-grid-row": rowIndex,
                   "data-grid-col": column,
@@ -1126,21 +1196,30 @@ export function AttendanceWorkspace({
                 return (
                   <tr className={rowBackground} key={day.businessDate}>
                     <th
-                      className={`sticky left-0 z-30 w-28 min-w-28 max-w-28 ${rowBackground} text-left`}
+                      className={`sticky left-0 z-10 ${rowBackground} text-left font-semibold`}
                       data-testid="sticky-business-date"
+                      title={displayDate(day.businessDate)}
                     >
-                      {displayDate(day.businessDate)}
-                    </th>
-                    <th
-                      className={`sticky left-28 z-30 w-24 min-w-24 max-w-24 ${rowBackground} text-left font-normal shadow-[4px_0_6px_-4px_rgba(15,23,42,0.35)]`}
-                      data-testid="sticky-weekday"
-                    >
-                      {weekdayLabels[day.dayOfWeek]}
+                      <span className="mr-1.5 inline-block w-6 font-normal text-slate-500">
+                        {weekdayShortLabels[day.dayOfWeek]}
+                      </span>
+                      {displayDate(day.businessDate).slice(0, 5)}
+                      {saveLabels[day.saveState] ? (
+                        <span
+                          aria-live="polite"
+                          className={`block text-xs ${
+                            day.saveState === "saving" ? "text-slate-500" : "text-rose-700"
+                          }`}
+                        >
+                          {saveLabels[day.saveState]}
+                        </span>
+                      ) : null}
                     </th>
                     <td>
                       <input
                         {...grid(0)}
-                        aria-label={`Check-in ${day.businessDate}`}
+                        data-changed={changed.has("checkInTime") || undefined}
+                        aria-label={`Giờ vào ${day.businessDate}`}
                         disabled={disabled}
                         onChange={(event) =>
                           updateField(day.businessDate, "checkInTime", event.target.value)
@@ -1152,7 +1231,8 @@ export function AttendanceWorkspace({
                     <td>
                       <input
                         {...grid(1)}
-                        aria-label={`Check-out ${day.businessDate}`}
+                        data-changed={changed.has("checkOutTime") || undefined}
+                        aria-label={`Giờ ra ${day.businessDate}`}
                         disabled={disabled}
                         onChange={(event) =>
                           updateField(day.businessDate, "checkOutTime", event.target.value)
@@ -1164,11 +1244,12 @@ export function AttendanceWorkspace({
                     <td>
                       <input
                         {...grid(2)}
+                        data-changed={changed.has("actualLiveDuration") || undefined}
                         aria-label={`Live thực tế ${day.businessDate}`}
                         aria-invalid={
                           durationInputError(day.actualLiveDuration) ? "true" : undefined
                         }
-                        className="min-w-24 font-mono"
+                        className="text-right"
                         disabled={disabled}
                         inputMode="numeric"
                         maxLength={5}
@@ -1197,9 +1278,10 @@ export function AttendanceWorkspace({
                     <td>
                       <input
                         {...grid(3)}
+                        data-changed={changed.has("overtimeDuration") || undefined}
                         aria-label={`Tăng ca ${day.businessDate}`}
                         aria-invalid={durationInputError(day.overtimeDuration) ? "true" : undefined}
-                        className="min-w-24 font-mono"
+                        className="text-right"
                         disabled={disabled}
                         inputMode="numeric"
                         maxLength={5}
@@ -1226,7 +1308,9 @@ export function AttendanceWorkspace({
                     <td>
                       <input
                         {...grid(4)}
+                        data-changed={changed.has("workUnits") || undefined}
                         aria-label={`Số công ${day.businessDate}`}
+                        className="text-right"
                         disabled={disabled}
                         min="0"
                         onChange={(event) =>
@@ -1238,44 +1322,37 @@ export function AttendanceWorkspace({
                       />
                     </td>
                     <td>
-                      <input
+                      <IntegerInput
                         {...grid(5)}
+                        data-changed={changed.has("revenueAmount") || undefined}
                         aria-label={`${revenueLabel} ${day.businessDate}`}
+                        className="text-right"
                         disabled={disabled}
-                        inputMode="numeric"
-                        min="0"
-                        onChange={(event) =>
-                          updateField(day.businessDate, "revenueAmount", event.target.value)
+                        onValueChange={(nextValue) =>
+                          updateField(day.businessDate, "revenueAmount", nextValue)
                         }
-                        step="1"
-                        type="number"
                         value={day.revenueAmount}
                       />
                     </td>
-                    <td className="min-w-32">
-                      <span className="font-semibold text-emerald-700">
-                        {new Intl.NumberFormat("vi-VN").format(
-                          BigInt(day.record?.dailyReward.amount ?? "0"),
-                        )}
-                        đ
-                      </span>
-                      {day.record?.dailyReward.matchedThreshold ? (
-                        <span className="mt-1 block text-xs text-slate-500">
-                          Mốc{" "}
-                          {new Intl.NumberFormat("vi-VN").format(
-                            BigInt(day.record.dailyReward.matchedThreshold),
-                          )}{" "}
-                          xu
+                    <td
+                      className="text-right"
+                      title={
+                        day.record?.dailyReward.matchedThreshold
+                          ? `Đạt mốc ${formatNumber(BigInt(day.record.dailyReward.matchedThreshold))} xu`
+                          : day.record?.dailyReward.status === "NO_ACTIVE_RULE"
+                            ? "Chưa có quy định thưởng cho ngày này"
+                            : "Chưa đạt mốc thưởng"
+                      }
+                    >
+                      {day.record && day.record.dailyReward.amount !== "0" ? (
+                        <span className="font-semibold text-brand-700">
+                          {displayMoney(day.record.dailyReward.amount)}
                         </span>
                       ) : (
-                        <span className="mt-1 block text-xs text-slate-400">
-                          {day.record?.dailyReward.status === "NO_ACTIVE_RULE"
-                            ? "Chưa có rule"
-                            : "Chưa đạt mốc"}
-                        </span>
+                        <span className="text-slate-400">–</span>
                       )}
                     </td>
-                    <td className="w-48 min-w-40 max-w-56 align-top">
+                    <td>
                       <AttendanceViolations
                         activePenaltyTotal={day.calculatedPenaltyTotal}
                         attendanceId={day.record?.id ?? null}
@@ -1286,27 +1363,28 @@ export function AttendanceWorkspace({
                         violations={day.violations}
                       />
                     </td>
-                    <td className="min-w-36 text-right align-top">
+                    <td className="text-right">
                       {canOverridePenalty ? (
-                        <div className="flex min-w-32 flex-col items-end gap-1">
-                          <input
+                        <div className="flex flex-col items-end gap-0.5">
+                          <IntegerInput
                             {...grid(6)}
+                            data-changed={changed.has("penaltyAmount") || undefined}
                             aria-label={`Tiền phạt ngày ${displayDate(day.businessDate)}`}
-                            className="w-32 text-right font-semibold text-rose-700"
+                            className={`text-right ${
+                              day.penaltyAmount === "0"
+                                ? "text-slate-500"
+                                : "font-semibold text-rose-700"
+                            }`}
                             disabled={disabled}
-                            inputMode="numeric"
-                            min="0"
-                            onChange={(event) =>
-                              updatePenaltyAmount(day.businessDate, event.target.value)
+                            onValueChange={(nextValue) =>
+                              updatePenaltyAmount(day.businessDate, nextValue)
                             }
-                            step="1"
                             title={`Tiền phạt dùng để tính tổng và in phiếu ngày ${displayDate(day.businessDate)}`}
-                            type="number"
                             value={day.penaltyAmount}
                           />
                           {day.penaltyOverridden ? (
                             <button
-                              className="text-xs font-medium text-sky-700 underline"
+                              className="text-xs font-medium text-brand-700 underline"
                               disabled={disabled}
                               onClick={() => resetPenaltyToCalculated(day.businessDate)}
                               title={`Khôi phục mức tự tính từ lỗi: ${displayMoney(day.calculatedPenaltyTotal)}`}
@@ -1314,9 +1392,7 @@ export function AttendanceWorkspace({
                             >
                               Dùng tổng lỗi ({displayMoney(day.calculatedPenaltyTotal)})
                             </button>
-                          ) : (
-                            <span className="text-xs text-slate-500">Tự tính từ lỗi</span>
-                          )}
+                          ) : null}
                         </div>
                       ) : (
                         <span
@@ -1332,33 +1408,33 @@ export function AttendanceWorkspace({
                         </span>
                       )}
                     </td>
-                    <td className="min-w-36">
-                      <span
-                        aria-live="polite"
-                        className={
-                          day.saveState === "error" || day.saveState === "conflict"
-                            ? "font-medium text-rose-700"
-                            : "text-slate-600"
+                    <td>
+                      <input
+                        {...grid(7)}
+                        data-changed={changed.has("note") || undefined}
+                        aria-label={`Ghi chú ${day.businessDate}`}
+                        disabled={disabled}
+                        onChange={(event) =>
+                          updateField(day.businessDate, "note", event.target.value)
                         }
-                      >
-                        {saveLabels[day.saveState]}
-                      </span>
+                        value={day.note}
+                      />
                       {day.message ? (
-                        <span className="mt-1 block max-w-52 whitespace-normal break-words text-xs [overflow-wrap:anywhere]">
+                        <span className="mt-1 block whitespace-normal break-words text-xs [overflow-wrap:anywhere]">
                           {day.message}
                         </span>
                       ) : null}
                       {day.saveState === "conflict" && day.conflictRecord ? (
                         <span className="mt-2 flex gap-2">
                           <button
-                            className="text-sky-700 underline"
+                            className="text-brand-700 underline"
                             onClick={() => reloadConflict(day.businessDate)}
                             type="button"
                           >
                             Tải lại
                           </button>
                           <button
-                            className="text-sky-700 underline"
+                            className="text-brand-700 underline"
                             onClick={() => mergeConflict(day.businessDate)}
                             type="button"
                           >
@@ -1367,24 +1443,77 @@ export function AttendanceWorkspace({
                         </span>
                       ) : null}
                     </td>
-                    <td>
-                      <input
-                        {...grid(7)}
-                        aria-label={`Ghi chú ${day.businessDate}`}
-                        disabled={disabled}
-                        onChange={(event) =>
-                          updateField(day.businessDate, "note", event.target.value)
-                        }
-                        value={day.note}
-                      />
-                    </td>
                   </tr>
                 );
               })}
             </tbody>
+            <tfoot>
+              <tr>
+                <th className="left-0 !z-30 text-left" scope="row">
+                  Cả tháng
+                </th>
+                <td colSpan={2} />
+                <td className="text-right">{formatDurationMinutes(monthTotals.liveMinutes)}</td>
+                <td className="text-right">{formatDurationMinutes(monthTotals.overtimeMinutes)}</td>
+                <td className="text-right">{formatNumber(monthTotals.workUnits)}</td>
+                <td className="text-right">{formatNumber(monthTotals.revenue)}</td>
+                <td className="text-right text-brand-700">{formatNumber(dailyRewardTotal)} ₫</td>
+                <td />
+                <td className="text-right text-rose-700">{formatNumber(penaltyTotal)} ₫</td>
+                <td />
+              </tr>
+            </tfoot>
           </table>
         </div>
       )}
+
+      <div
+        className={`sticky bottom-0 z-30 -mx-4 flex flex-none flex-wrap items-center justify-end gap-3 border-t px-4 py-2 sm:-mx-7 sm:px-7 ${
+          pendingCount > 0 || conflictCount > 0
+            ? "border-amber-300 bg-[#fff3c9]"
+            : "border-slate-200 bg-white"
+        }`}
+      >
+        <p
+          aria-live="polite"
+          className={`min-w-0 flex-1 basis-60 text-[0.9375rem] ${
+            batchSaveState === "error" ? "font-medium text-rose-700" : ""
+          }`}
+        >
+          {batchMessage ??
+            (conflictCount > 0 ? (
+              `Có ${conflictCount} ngày xung đột cần xử lý.`
+            ) : pendingCount > 0 ? (
+              <>
+                <strong>{pendingCount} ngày chưa lưu:</strong> {pendingDates.slice(0, 6).join(", ")}
+                {pendingCount > 6 ? ` và ${pendingCount - 6} ngày khác` : ""}
+              </>
+            ) : days.length > 0 ? (
+              "Đã lưu tất cả thay đổi."
+            ) : (
+              ""
+            ))}
+        </p>
+        {pendingCount > 0 || conflictCount > 0 ? (
+          <Button
+            className="min-h-11"
+            disabled={isAnySaving}
+            onClick={discardChanges}
+            type="button"
+            variant="secondary"
+          >
+            Bỏ thay đổi
+          </Button>
+        ) : null}
+        <Button
+          className="min-h-11 whitespace-nowrap"
+          disabled={pendingCount === 0 || isAnySaving || optionsLoading || conflictCount > 0}
+          onClick={() => void saveAll()}
+          type="button"
+        >
+          {isAnySaving ? "Đang lưu…" : "Lưu thay đổi"}
+        </Button>
+      </div>
 
       <AttendanceMachineImportDialog
         attendanceMachineCode={attendanceMachineCode}
@@ -1428,9 +1557,9 @@ export function AttendanceWorkspace({
                   {reconcilePreview.createdCount + reconcilePreview.reactivatedCount}
                 </strong>
               </div>
-              <div className="rounded-xl bg-emerald-50 p-4">
-                <span className="block text-sm text-emerald-700">Lỗi sẽ hủy</span>
-                <strong className="mt-1 block text-2xl text-emerald-900">
+              <div className="rounded-xl bg-brand-50 p-4">
+                <span className="block text-sm text-brand-700">Lỗi sẽ hủy</span>
+                <strong className="mt-1 block text-2xl text-brand-900">
                   {reconcilePreview.cancelledCount}
                 </strong>
               </div>

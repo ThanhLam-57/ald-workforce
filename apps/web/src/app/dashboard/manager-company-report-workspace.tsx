@@ -4,6 +4,7 @@ import type { ManagerCompanyReportDto } from "@ald/contracts";
 import { Button } from "@ald/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
+import { FilterField, PageToolbar, StatStrip } from "./page-ui";
 import { useReportingAutoRefresh } from "./use-reporting-auto-refresh";
 
 type BranchOption = Readonly<{ id: string; code: string; name: string }>;
@@ -48,25 +49,6 @@ async function responseData<T>(response: Response): Promise<T> {
     throw new Error(payload.error?.message ?? "Không thể tải báo cáo.");
   }
   return payload.data;
-}
-
-function MetricCard({
-  label,
-  value,
-  warning = false,
-}: Readonly<{ label: string; value: string; warning?: boolean }>) {
-  return (
-    <article
-      className={`min-w-0 rounded-xl border p-4 [overflow-wrap:anywhere] ${
-        warning ? "border-rose-200 bg-rose-50" : "border-slate-200 bg-slate-50"
-      }`}
-    >
-      <p className="break-words text-xs font-semibold uppercase tracking-wide text-slate-500">
-        {label}
-      </p>
-      <p className="mt-2 break-words text-xl font-semibold text-slate-950">{value}</p>
-    </article>
-  );
 }
 
 export function ManagerCompanyReportWorkspace({
@@ -127,50 +109,36 @@ export function ManagerCompanyReportWorkspace({
     : 0n;
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="flex flex-wrap items-center gap-2">
-            <p className="text-sm font-semibold uppercase tracking-[0.16em] text-sky-700">
-              Báo cáo vận hành
-            </p>
-            <span className="rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700">
-              Phạm vi được phân công · Chỉ xem
-            </span>
-          </div>
-          <h2 className="mt-2 text-xl font-semibold">Tổng hợp các cơ sở của bạn</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Dữ liệu trực tiếp từ chấm công, Live và vi phạm; không bao gồm thông tin lương.
-          </p>
-        </div>
-        <Button
-          disabled={loading}
-          onClick={() => void load()}
-          type="button"
-          variant="outline-sky"
-        >
-          {loading ? "Đang cập nhật…" : "Cập nhật ngay"}
-        </Button>
-      </div>
-
-      <p className="mt-3 text-xs text-slate-500">
-        Tự động cập nhật khi quay lại trang và mỗi 30 giây
-        {report
-          ? ` · Dữ liệu lúc ${new Intl.DateTimeFormat("vi-VN", {
-              dateStyle: "short",
-              timeStyle: "medium",
-              timeZone: "Asia/Ho_Chi_Minh",
-            }).format(new Date(report.generatedAt))}`
-          : ""}
-      </p>
-
-      <div className="mt-5 grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <label className="grid gap-1 text-sm">
-          Tháng
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          <>
+            {report ? (
+              <span className="text-sm text-slate-500">
+                Số liệu lúc{" "}
+                {new Intl.DateTimeFormat("vi-VN", {
+                  timeStyle: "short",
+                  timeZone: "Asia/Ho_Chi_Minh",
+                }).format(new Date(report.generatedAt))}
+              </span>
+            ) : null}
+            <Button
+              disabled={loading}
+              onClick={() => void load()}
+              title="Số liệu tự cập nhật mỗi 30 giây"
+              type="button"
+              variant="secondary"
+            >
+              {loading ? "Đang cập nhật…" : "Cập nhật ngay"}
+            </Button>
+          </>
+        }
+        title="Báo cáo công ty"
+      >
+        <FilterField label="Tháng">
           <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
-        </label>
-        <label className="grid gap-1 text-sm">
-          Cơ sở
+        </FilterField>
+        <FilterField label="Cơ sở">
           <select
             disabled={branches.length === 1}
             value={branchId}
@@ -183,9 +151,8 @@ export function ManagerCompanyReportWorkspace({
               </option>
             ))}
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Loại nhân sự
+        </FilterField>
+        <FilterField label="Loại nhân sự">
           <select
             value={employmentCategory}
             onChange={(event) => setEmploymentCategory(event.target.value)}
@@ -196,9 +163,8 @@ export function ManagerCompanyReportWorkspace({
             <option value="CONTRACTOR">Hợp đồng</option>
             <option value="INTERN">Thực tập</option>
           </select>
-        </label>
-        <label className="grid gap-1 text-sm">
-          Trạng thái
+        </FilterField>
+        <FilterField label="Trạng thái">
           <select
             value={employmentStatus}
             onChange={(event) => setEmploymentStatus(event.target.value)}
@@ -208,8 +174,8 @@ export function ManagerCompanyReportWorkspace({
             <option value="ON_LEAVE">Tạm nghỉ</option>
             <option value="TERMINATED">Đã nghỉ</option>
           </select>
-        </label>
-      </div>
+        </FilterField>
+      </PageToolbar>
 
       {error ? (
         <div className="mt-5 break-words rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800 [overflow-wrap:anywhere]">
@@ -219,26 +185,30 @@ export function ManagerCompanyReportWorkspace({
 
       {report ? (
         <>
-          <div className="mt-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-6">
-            <MetricCard label="Tổng xu" value={coins(report.totals.revenueAmount)} />
-            <MetricCard label="Tổng công" value={number(report.totals.workUnits)} />
-            <MetricCard label="Live (HH:mm)" value={duration(report.totals.actualLiveMinutes)} />
-            <MetricCard label="Tăng ca (HH:mm)" value={duration(report.totals.overtimeMinutes)} />
-            <MetricCard
-              label="Phạt đang hiệu lực"
-              value={money(report.totals.penalties)}
-              warning={BigInt(report.totals.penalties) > 0n}
-            />
-            <MetricCard
-              label="Thiếu chấm công"
-              value={String(report.totals.missingAttendance)}
-              warning={report.totals.missingAttendance > 0}
-            />
-          </div>
+          <StatStrip
+            items={[
+              { label: "Tổng xu", value: coins(report.totals.revenueAmount) },
+              { label: "Tổng công", value: number(report.totals.workUnits) },
+              { label: "Live (giờ:phút)", value: duration(report.totals.actualLiveMinutes) },
+              { label: "Tăng ca (giờ:phút)", value: duration(report.totals.overtimeMinutes) },
+              {
+                label: "Tiền phạt",
+                value: money(report.totals.penalties),
+                tone: BigInt(report.totals.penalties) > 0n ? "danger" : "default",
+              },
+              {
+                label: "Ngày thiếu công",
+                value: String(report.totals.missingAttendance),
+                tone: report.totals.missingAttendance > 0 ? "danger" : "default",
+              },
+            ]}
+          />
 
-          <div className="mt-6 grid gap-6 xl:grid-cols-[0.8fr_1.2fr]">
-            <section className="rounded-xl border border-slate-200 p-4">
-              <h3 className="font-semibold text-slate-950">Xu theo cơ sở</h3>
+          <div className="mt-6 grid gap-x-10 gap-y-7 xl:grid-cols-2">
+            <section>
+              <h3 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+                Xu theo cơ sở
+              </h3>
               <div className="mt-4 space-y-3">
                 {report.charts.revenueByBranch.map((item) => {
                   const width =
@@ -255,7 +225,7 @@ export function ManagerCompanyReportWorkspace({
                       </div>
                       <div className="mt-1 h-2 overflow-hidden rounded-full bg-slate-100">
                         <div
-                          className="h-full rounded-full bg-sky-600"
+                          className="h-full rounded-full bg-brand-600"
                           style={{ width: `${width}%` }}
                         />
                       </div>
@@ -268,25 +238,27 @@ export function ManagerCompanyReportWorkspace({
               </div>
             </section>
 
-            <section className="overflow-hidden rounded-xl border border-slate-200">
-              <div className="border-b border-slate-200 px-4 py-3">
-                <h3 className="font-semibold text-slate-950">Nhân viên có xu cao nhất</h3>
+            <section>
+              <div>
+                <h3 className="border-b-2 border-brand-700 pb-2 text-lg font-semibold">
+                  Nhân viên có xu cao nhất
+                </h3>
               </div>
               <div className="max-h-72 overflow-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="sticky top-0 bg-slate-50 text-xs uppercase text-slate-500">
+                <table className="attendance-table attendance-table-roomy text-left text-sm">
+                  <thead>
                     <tr>
-                      <th className="px-4 py-3">Nhân viên</th>
-                      <th className="px-4 py-3 text-right">Tổng xu</th>
+                      <th className="text-left">Nhân viên</th>
+                      <th className="text-right">Tổng xu</th>
                     </tr>
                   </thead>
                   <tbody>
                     {report.charts.revenueByEmployee.map((item) => (
-                      <tr className="border-t border-slate-100" key={item.id}>
-                        <td className="max-w-sm break-words px-4 py-3 [overflow-wrap:anywhere]">
+                      <tr key={item.id}>
+                        <td className="max-w-sm break-words [overflow-wrap:anywhere]">
                           {item.label}
                         </td>
-                        <td className="px-4 py-3 text-right font-semibold">{coins(item.value)}</td>
+                        <td className="text-right font-semibold">{coins(item.value)}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -295,60 +267,53 @@ export function ManagerCompanyReportWorkspace({
             </section>
           </div>
 
-          <div className="mt-6 space-y-5">
+          <div className="mt-6 space-y-7">
             {report.branches.map((branch) => (
-              <section
-                className="overflow-hidden rounded-xl border border-slate-200"
-                key={branch.branch.id}
-              >
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-50 px-4 py-3">
-                  <h3 className="min-w-0 break-words font-semibold [overflow-wrap:anywhere]">
+              <section className="min-w-0" key={branch.branch.id}>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="min-w-0 break-words text-lg font-semibold [overflow-wrap:anywhere]">
                     {branch.branch.code} — {branch.branch.name}
                   </h3>
                   <span className="break-words text-sm text-slate-600 [overflow-wrap:anywhere]">
-                    {branch.staff.length} nhân viên · {coins(branch.totals.revenueAmount)}
+                    {branch.staff.length} nhân viên, {coins(branch.totals.revenueAmount)}
                   </span>
                 </div>
                 <div className="overflow-x-auto">
-                  <table className="min-w-[980px] w-full text-left text-sm">
-                    <thead className="bg-white text-xs uppercase tracking-wide text-slate-500">
+                  <table className="attendance-table attendance-table-roomy min-w-[980px] text-left text-sm">
+                    <thead>
                       <tr>
-                        <th className="px-3 py-3">Nhân viên</th>
+                        <th className="text-left">Nhân viên</th>
                         {report.weeks.map((week) => (
-                          <th className="px-3 py-3 text-right" key={week.weekNo}>
+                          <th className="text-right" key={week.weekNo}>
                             Tuần {week.weekNo}
                           </th>
                         ))}
-                        <th className="px-3 py-3 text-right">Công</th>
-                        <th className="px-3 py-3 text-right">Live</th>
-                        <th className="px-3 py-3 text-right">Tăng ca</th>
-                        <th className="px-3 py-3 text-right">Phạt</th>
-                        <th className="px-3 py-3 text-right">Thiếu</th>
+                        <th className="text-right">Công</th>
+                        <th className="text-right">Live</th>
+                        <th className="text-right">Tăng ca</th>
+                        <th className="text-right">Phạt</th>
+                        <th className="text-right">Ngày thiếu</th>
                       </tr>
                     </thead>
                     <tbody>
                       {branch.staff.map((row) => (
-                        <tr className="border-t border-slate-100" key={row.staff.id}>
-                          <td className="max-w-72 break-words px-3 py-3 [overflow-wrap:anywhere]">
+                        <tr key={row.staff.id}>
+                          <td className="max-w-72 break-words [overflow-wrap:anywhere]">
                             <p className="break-words font-semibold">{row.staff.fullName}</p>
                             <p className="break-words text-xs text-slate-500">
                               {row.staff.staffCode}
                             </p>
                           </td>
                           {row.weeks.map((week) => (
-                            <td className="px-3 py-3 text-right" key={week.weekNo}>
+                            <td className="text-right" key={week.weekNo}>
                               {coins(week.revenueAmount)}
                             </td>
                           ))}
-                          <td className="px-3 py-3 text-right">{number(row.totals.workUnits)}</td>
-                          <td className="px-3 py-3 text-right">
-                            {duration(row.totals.actualLiveMinutes)}
-                          </td>
-                          <td className="px-3 py-3 text-right">
-                            {duration(row.totals.overtimeMinutes)}
-                          </td>
-                          <td className="px-3 py-3 text-right">{money(row.totals.penalties)}</td>
-                          <td className="px-3 py-3 text-right">{row.totals.missingAttendance}</td>
+                          <td className="text-right">{number(row.totals.workUnits)}</td>
+                          <td className="text-right">{duration(row.totals.actualLiveMinutes)}</td>
+                          <td className="text-right">{duration(row.totals.overtimeMinutes)}</td>
+                          <td className="text-right">{money(row.totals.penalties)}</td>
+                          <td className="text-right">{row.totals.missingAttendance}</td>
                         </tr>
                       ))}
                       {branch.staff.length === 0 ? (

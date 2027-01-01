@@ -10,6 +10,18 @@ import {
 
 import { companyReportMonthBounds, getCompanyMonthlyReport } from "./company-report-service";
 
+const dashboardRuleTypes = [
+  "PENALTY",
+  "DAILY_REWARD_TIERS",
+  "MONTHLY_LEVEL_RULES",
+  "SALARY_RULES",
+  "KPI_TEMPLATE",
+] as const;
+
+function isDashboardRuleType(value: string): value is (typeof dashboardRuleTypes)[number] {
+  return (dashboardRuleTypes as readonly string[]).includes(value);
+}
+
 export async function getCompanyDashboard(
   actor: ActorContext,
   query: CompanyDashboardQuery,
@@ -65,6 +77,11 @@ export async function getCompanyDashboard(
       return prisma.ruleVersion.findMany({
         where: {
           companyId: actor.companyId,
+          ruleSet: {
+            type: {
+              in: [...dashboardRuleTypes],
+            },
+          },
           status: { not: "DRAFT" },
           effectiveFrom: { gt: from, lte: to },
         },
@@ -145,7 +162,7 @@ export async function getCompanyDashboard(
     },
     branches,
     upcomingRules: upcomingRules.flatMap((rule) =>
-      rule.effectiveFrom
+      rule.effectiveFrom && isDashboardRuleType(rule.ruleSet.type)
         ? [
             {
               id: rule.id,

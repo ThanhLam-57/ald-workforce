@@ -18,6 +18,7 @@ import {
   type ActorContext,
 } from "@ald/domain";
 
+import { readSpreadsheetUploadBytes } from "./attendance-machine-upload-body";
 import { appendSecureAudit, systemAuditReason } from "./audit-service";
 import {
   defaultImportMapping,
@@ -26,7 +27,7 @@ import {
   validateImportStructure,
   type CanonicalImportRow,
 } from "./import-parser";
-import { createPrivateUploadUrl, readPrivateObject, verifyPrivateObject } from "./object-storage";
+import { putPrivateObject, readPrivateObject } from "./object-storage";
 import type { RequestMetadata } from "./request-metadata";
 import { enforceSensitiveMutationRateLimit } from "./sensitive-rate-limit";
 
@@ -223,7 +224,11 @@ export async function presignImportUpload(
     return {
       job: toDto(existing),
       duplicate: true,
-      upload: null,
+      // Lượt trước bị đứt giữa chừng: cho tải lại chính file đó thay vì kẹt vĩnh viễn.
+      upload:
+        existing.status === "PENDING_UPLOAD" && existing.mimeType === input.mimeType
+          ? importUploadTarget(existing)
+          : null,
     };
   }
 
@@ -246,12 +251,6 @@ export async function presignImportUpload(
     },
     include: importJobInclude,
   });
-  const upload = await createPrivateUploadUrl({
-    objectKey,
-    mimeType: input.mimeType,
-    sizeBytes: input.sizeBytes,
-    checksumSha256: input.checksumSha256,
-  });
   await appendSecureAudit({
     actor,
     action: "IMPORT_UPLOAD_REQUEST",
@@ -267,43 +266,92 @@ export async function presignImportUpload(
     },
     metadata,
   });
-  return { job: toDto(job), duplicate: false, upload };
+  return { job: toDto(job), duplicate: false, upload: importUploadTarget(job) };
 }
 
-export async function completeImportUpload(
+/**
+ * Nhận file qua cùng origin rồi ghi vào private bucket từ server, giống luồng ảnh CCCD/evidence,
+ * vì Railway Bucket không có cấu hình CORS ổn định cho PUT trực tiếp từ browser.
+ */
+export async function uploadImportFile(
   actor: ActorContext,
   id: string,
+  request: Request,
   metadata: RequestMetadata,
 ): Promise<ImportJobDto> {
+  await enforceSensitiveMutationRateLimit(actor, "import.upload", {
+    windowSeconds: 300,
+    maxAttempts: 20,
+  });
   const current = await authorizedJob(actor, id);
   assertGenericImportTemplate(current.template);
   if (current.status !== "PENDING_UPLOAD") {
     return toDto(current);
   }
+
+  const mimeType = request.headers.get("content-type")?.split(";", 1)[0]?.trim().toLowerCase();
+  if (mimeType !== current.mimeType) {
+    throw new DomainError("VALIDATION_ERROR", "Content-Type của file không khớp lượt import.");
+  }
+  const body = await readSpreadsheetUploadBytes(request, "file import");
+  if (
+    BigInt(body.byteLength) !== current.sizeBytes ||
+    createHash("sha256").update(body).digest("base64") !== current.checksumSha256
+  ) {
+    throw new DomainError(
+      "VALIDATION_ERROR",
+      "Nội dung file không khớp file đã chọn. Hãy chọn lại file và thử lại.",
+    );
+  }
+
+  let parsed: Awaited<ReturnType<typeof parseImportFile>>;
   try {
-    await verifyPrivateObject({
+    parsed = await parseImportFile(body, current.mimeType);
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "Không thể đọc file import.";
+    await prisma.importJob.updateMany({
+      where: { id: current.id, companyId: actor.companyId, status: "PENDING_UPLOAD" },
+      data: { status: "FAILED", errorMessage: message },
+    });
+    throw new DomainError("VALIDATION_ERROR", message);
+  }
+
+  try {
+    await putPrivateObject({
       objectKey: current.objectKey,
       mimeType: current.mimeType,
-      sizeBytes: Number(current.sizeBytes),
+      body,
       checksumSha256: current.checksumSha256,
     });
-    const parsed = await parseImportFile(
-      await readPrivateObject(current.objectKey),
-      current.mimeType,
+  } catch (cause) {
+    // Job vẫn PENDING_UPLOAD để người dùng chọn lại đúng file này và thử lại.
+    console.error(
+      JSON.stringify({
+        event: "import.upload_storage_failed",
+        requestId: metadata.requestId,
+        importJobId: current.id,
+        errorName: cause instanceof Error ? cause.name : "UnknownError",
+      }),
     );
-    const mapping = defaultImportMapping(current.template, parsed.headers);
-    const updated = await prisma.importJob.update({
-      where: { id: current.id },
-      data: {
-        status: "UPLOADED",
-        sourceHeaders: [...parsed.headers],
-        mapping,
-        totalRows: parsed.rows.length,
-        uploadedAt: new Date(),
-        errorMessage: null,
-      },
-      include: importJobInclude,
-    });
+    throw new DomainError(
+      "DEPENDENCY_UNAVAILABLE",
+      "Kho lưu trữ file đang gián đoạn. Vui lòng thử lại sau ít phút.",
+    );
+  }
+
+  const claimed = await prisma.importJob.updateMany({
+    where: { id: current.id, companyId: actor.companyId, status: "PENDING_UPLOAD" },
+    data: {
+      status: "UPLOADED",
+      sourceHeaders: [...parsed.headers],
+      mapping: defaultImportMapping(current.template, parsed.headers),
+      totalRows: parsed.rows.length,
+      uploadedAt: new Date(),
+      errorMessage: null,
+    },
+  });
+  const updated = await authorizedJob(actor, current.id);
+  if (claimed.count === 1) {
     await appendSecureAudit({
       actor,
       action: "IMPORT_UPLOAD_COMPLETE",
@@ -315,15 +363,15 @@ export async function completeImportUpload(
       after: { status: updated.status, headers: parsed.headers, rows: parsed.rows.length },
       metadata,
     });
-    return toDto(updated);
-  } catch (cause) {
-    const message = cause instanceof Error ? cause.message : "Không thể đọc file import.";
-    await prisma.importJob.update({
-      where: { id: current.id },
-      data: { status: "FAILED", errorMessage: message },
-    });
-    throw new DomainError("VALIDATION_ERROR", message);
   }
+  return toDto(updated);
+}
+
+function importUploadTarget(job: Pick<ImportJobRecord, "id" | "mimeType">) {
+  return {
+    url: `/api/imports/${job.id}/upload`,
+    headers: { "Content-Type": job.mimeType },
+  };
 }
 
 function referenceError(

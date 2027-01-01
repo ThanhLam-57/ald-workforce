@@ -635,7 +635,10 @@ describe("administration state transitions", () => {
         "officialDate",
       ]),
     });
-    const serializedAudit = JSON.stringify({ create: createAudit.after, update: updateAudit.after });
+    const serializedAudit = JSON.stringify({
+      create: createAudit.after,
+      update: updateAudit.after,
+    });
     expect(serializedAudit).not.toContain("001222222222");
     expect(serializedAudit).not.toContain("SECRET-HISTORY-ACCOUNT");
     expect(serializedAudit).not.toContain("objectKey");

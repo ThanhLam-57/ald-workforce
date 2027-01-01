@@ -16,16 +16,14 @@ export function DashboardFreshness() {
   useReportingAutoRefresh(refresh);
 
   return (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900">
-      <span>Dữ liệu được làm mới khi quay lại trang và tự đồng bộ mỗi 30 giây.</span>
-      <Button
-        disabled={refreshing}
-        onClick={refresh}
-        type="button"
-        variant="outline-sky"
-      >
-        {refreshing ? "Đang cập nhật…" : "Cập nhật ngay"}
-      </Button>
-    </div>
+    <Button
+      disabled={refreshing}
+      onClick={refresh}
+      title="Số liệu tự cập nhật mỗi 30 giây"
+      type="button"
+      variant="secondary"
+    >
+      {refreshing ? "Đang cập nhật…" : "Cập nhật ngay"}
+    </Button>
   );
 }

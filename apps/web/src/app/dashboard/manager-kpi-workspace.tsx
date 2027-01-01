@@ -8,6 +8,8 @@ import type {
 import { Button } from "@ald/ui";
 import { useCallback, useEffect, useState } from "react";
 
+import { FilterField, PageToolbar } from "./page-ui";
+
 function currentMonth(): string {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Ho_Chi_Minh",
@@ -65,7 +67,7 @@ function KpiEditor({
         }),
       }).then(responseData<ManagerKpiEvaluationDto>);
       onSaved(saved);
-      setMessage("Đã lưu draft KPI.");
+      setMessage("Đã lưu bản nháp.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không thể lưu KPI.");
     } finally {
@@ -83,28 +85,28 @@ function KpiEditor({
         body: JSON.stringify({ version: evaluation.version }),
       }).then(responseData<ManagerKpiEvaluationDto>);
       onSaved(published);
-      setMessage("Đã publish KPI cho quản lý.");
+      setMessage("Đã gửi KPI cho quản lý.");
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "Không thể publish KPI.");
+      setMessage(error instanceof Error ? error.message : "Không thể gửi KPI.");
     } finally {
       setPending(false);
     }
   }
 
   return (
-    <div className="mt-5 rounded-xl border border-slate-200 p-4">
+    <div className="mt-5 border-t-2 border-brand-700 pt-4">
       <div className="flex flex-wrap justify-between gap-3">
         <div>
-          <h3 className="font-medium">
+          <h3 className="text-lg font-semibold">
             {evaluation.manager.staffCode} — {evaluation.manager.fullName}
           </h3>
           <p className="text-sm text-slate-500">
-            {evaluation.branch.code} · {evaluation.template.ruleSetName} v
-            {evaluation.template.versionNo} · Chấm công {evaluation.attendance.workUnits} công
+            {evaluation.branch.code}, {evaluation.template.ruleSetName} bản{" "}
+            {evaluation.template.versionNo}, {evaluation.attendance.workUnits} công trong tháng
           </p>
         </div>
         <div className="text-right">
-          <div className="text-xs uppercase text-slate-500">Tổng điểm</div>
+          <div className="text-xs text-slate-500">Tổng điểm</div>
           <div className="text-xl font-semibold">
             {evaluation.totalScore}/{evaluation.maximumScore}
           </div>
@@ -112,13 +114,13 @@ function KpiEditor({
       </div>
       <div className="mt-4 space-y-4">
         {evaluation.criteria.map((line, index) => (
-          <div className="grid gap-3 rounded-lg bg-slate-50 p-4 lg:grid-cols-4" key={line.id}>
+          <div className="grid gap-3 border-b border-slate-200 pb-4 lg:grid-cols-4" key={line.id}>
             <div>
               <div className="font-medium">
                 {line.code} — {line.name}
               </div>
               <div className="mt-1 text-xs text-slate-500">
-                Trọng số {line.weightBps / 100}% · tối đa {line.maxScore}
+                Trọng số {line.weightBps / 100}%, tối đa {line.maxScore} điểm
               </div>
               <p className="mt-2 text-sm text-slate-600">{line.description}</p>
             </div>
@@ -165,7 +167,7 @@ function KpiEditor({
                     ),
                   )
                 }
-                placeholder="Mã tài liệu, link private hoặc mô tả minh chứng"
+                placeholder="Mã tài liệu, đường dẫn hoặc mô tả"
                 rows={3}
                 value={criteria[index]?.evidence ?? ""}
               />
@@ -180,23 +182,23 @@ function KpiEditor({
             placeholder="Nhận xét tổng hợp"
             value={notes}
           />
-          <Button disabled={pending} onClick={() => void save()}>
-            Lưu draft
+          <Button disabled={pending} onClick={() => void save()} variant="secondary">
+            Lưu bản nháp
           </Button>
           <Button disabled={pending} onClick={() => void publish()}>
-            Publish
+            Gửi cho quản lý
           </Button>
         </div>
       ) : (
-        <p className="mt-4 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-800">
-          KPI đã publish lúc{" "}
+        <p className="mt-4 rounded-lg bg-brand-50 p-3 text-sm text-brand-800">
+          Đã gửi lúc{" "}
           {evaluation.publishedAt
             ? new Intl.DateTimeFormat("vi-VN", {
                 timeZone: "Asia/Ho_Chi_Minh",
                 dateStyle: "short",
                 timeStyle: "short",
               }).format(new Date(evaluation.publishedAt))
-            : "—"}
+            : "–"}
           .
         </p>
       )}
@@ -271,7 +273,7 @@ export function ManagerKpiWorkspace({ isGeneralManager }: Readonly<{ isGeneralMa
       }).then(responseData<ManagerKpiEvaluationDto>);
       setEvaluations((current) => [created, ...current]);
       setSelectedId(created.id);
-      setMessage("Đã tạo draft KPI từ template hiệu lực.");
+      setMessage("Đã tạo đánh giá KPI.");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "Không thể tạo KPI.");
     }
@@ -297,48 +299,47 @@ export function ManagerKpiWorkspace({ isGeneralManager }: Readonly<{ isGeneralMa
   const selected = evaluations.find((item) => item.id === selectedId) ?? null;
 
   return (
-    <section className="mt-8 rounded-2xl border border-slate-200 bg-white p-6">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <p className="text-sm font-semibold uppercase tracking-[0.16em] text-violet-700">
-            Manager KPI
-          </p>
-          <h2 className="mt-1 text-xl font-semibold">KPI quản lý đào tạo</h2>
-          <p className="mt-1 text-sm text-slate-500">
-            Template versioned, điểm trọng số, chấm công tháng và publish bất biến.
-          </p>
-        </div>
-        {isGeneralManager && setting ? (
-          <Button onClick={() => void toggleSetting()}>
-            Self-service: {setting.enabled ? "Đang bật" : "Đang tắt"}
-          </Button>
-        ) : null}
-      </div>
-
-      <div className="mt-5 flex flex-wrap items-end gap-3">
-        <label className="grid gap-1 text-sm">
-          Tháng KPI
+    <section className="min-w-0">
+      <PageToolbar
+        actions={
+          isGeneralManager && setting ? (
+            <Button
+              aria-pressed={setting.enabled}
+              onClick={() => void toggleSetting()}
+              variant="secondary"
+            >
+              Cho quản lý tự xem: {setting.enabled ? "đang bật" : "đang tắt"}
+            </Button>
+          ) : null
+        }
+        title="KPI quản lý đào tạo"
+      >
+        <FilterField className="basis-40 md:max-w-48" label="Tháng KPI">
           <input type="month" value={month} onChange={(event) => setMonth(event.target.value)} />
-        </label>
+        </FilterField>
         {isGeneralManager ? (
           <>
-            <label className="grid min-w-72 gap-1 text-sm">
-              Quản lý
+            <FilterField className="basis-full md:max-w-96" label="Quản lý cần đánh giá">
               <select value={candidateId} onChange={(event) => setCandidateId(event.target.value)}>
                 <option value="">Chọn quản lý đào tạo</option>
                 {candidates.map((candidate) => (
                   <option key={candidate.id} value={candidate.id}>
-                    {candidate.staffCode} — {candidate.fullName} · {candidate.branch.code}
+                    {candidate.staffCode} — {candidate.fullName} ({candidate.branch.code})
                   </option>
                 ))}
               </select>
-            </label>
-            <Button disabled={!candidateId} onClick={() => void createEvaluation()}>
+            </FilterField>
+            <Button
+              className="min-h-11"
+              disabled={!candidateId}
+              onClick={() => void createEvaluation()}
+              variant="secondary"
+            >
               Tạo đánh giá
             </Button>
           </>
         ) : null}
-      </div>
+      </PageToolbar>
 
       {message ? (
         <p className="mt-4 rounded-lg bg-slate-50 p-3 text-sm text-slate-700">{message}</p>
@@ -349,7 +350,7 @@ export function ManagerKpiWorkspace({ isGeneralManager }: Readonly<{ isGeneralMa
         <p className="mt-5 text-sm text-slate-500">
           {isGeneralManager
             ? "Chưa có đánh giá KPI trong tháng."
-            : "Chưa có KPI đã publish hoặc self-service chưa được bật."}
+            : "Chưa có KPI nào được gửi cho bạn, hoặc công ty đang tắt phần tự xem KPI."}
         </p>
       ) : (
         <>
@@ -358,9 +359,10 @@ export function ManagerKpiWorkspace({ isGeneralManager }: Readonly<{ isGeneralMa
               <Button
                 key={evaluation.id}
                 onClick={() => setSelectedId(evaluation.id)}
-                variant={evaluation.id === selectedId ? "primary" : "soft"}
+                variant={evaluation.id === selectedId ? "primary" : "secondary"}
               >
-                {evaluation.manager.staffCode} · {evaluation.status}
+                {evaluation.manager.fullName} (
+                {evaluation.status === "PUBLISHED" ? "đã gửi" : "bản nháp"})
               </Button>
             ))}
           </div>
@@ -368,35 +370,35 @@ export function ManagerKpiWorkspace({ isGeneralManager }: Readonly<{ isGeneralMa
             isGeneralManager ? (
               <KpiEditor evaluation={selected} key={selected.id} onSaved={replaceEvaluation} />
             ) : (
-              <div className="mt-5 rounded-xl border border-slate-200 p-4">
-                <h3 className="font-medium">
-                  {selected.manager.fullName} · {selected.totalScore}/{selected.maximumScore}
+              <div className="mt-5 border-t-2 border-brand-700 pt-4">
+                <h3 className="text-lg font-semibold">
+                  {selected.manager.fullName}: {selected.totalScore}/{selected.maximumScore} điểm
                 </h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  {selected.branch.code} · {selected.template.ruleSetName} v
+                  {selected.branch.code}, {selected.template.ruleSetName} bản{" "}
                   {selected.template.versionNo}
                 </p>
                 <div className="mt-4 overflow-x-auto">
-                  <table className="min-w-full text-sm">
-                    <thead className="bg-slate-50">
+                  <table className="attendance-table attendance-table-roomy min-w-[40rem] text-sm">
+                    <thead>
                       <tr>
-                        <th className="px-3 py-2 text-left">Tiêu chí</th>
-                        <th className="px-3 py-2 text-right">Điểm</th>
-                        <th className="px-3 py-2 text-left">Ghi chú</th>
-                        <th className="px-3 py-2 text-left">Minh chứng</th>
+                        <th className="text-left">Tiêu chí</th>
+                        <th className="text-right">Điểm</th>
+                        <th className="text-left">Ghi chú</th>
+                        <th className="text-left">Minh chứng</th>
                       </tr>
                     </thead>
                     <tbody>
                       {selected.criteria.map((line) => (
-                        <tr className="border-t border-slate-100" key={line.id}>
-                          <td className="px-3 py-2">
+                        <tr key={line.id}>
+                          <td>
                             {line.code} — {line.name}
                           </td>
-                          <td className="px-3 py-2 text-right">
+                          <td className="text-right">
                             {line.score}/{line.maxScore}
                           </td>
-                          <td className="px-3 py-2">{line.note ?? "—"}</td>
-                          <td className="px-3 py-2">{line.evidence ?? "—"}</td>
+                          <td>{line.note ?? "–"}</td>
+                          <td>{line.evidence ?? "–"}</td>
                         </tr>
                       ))}
                     </tbody>

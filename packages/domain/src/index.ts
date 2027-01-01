@@ -1,11 +1,39 @@
 export const AUTH_ROLES = ["GENERAL_MANAGER", "TRAINING_MANAGER", "LIVE_EMPLOYEE"] as const;
 
+export { rankConnectSales, type ConnectSalesRow } from "./connect-leaderboard.js";
+
 export {
   evaluateAutomaticPenalty,
   formatDurationForRule,
   type AutomaticPenaltyCondition,
   type AutomaticPenaltyEvaluation,
 } from "./automatic-penalties.js";
+
+export {
+  applyBranchSalesKpiOverride,
+  BRANCH_SALES_KPI_BASIS_POINTS,
+  BRANCH_SALES_KPI_REQUIRED_GRADE_CODES,
+  BranchSalesKpiValidationError,
+  buildBranchSalesKpiGradeThresholds,
+  calculateBranchSalesKpiTarget,
+  calculateCompletionBasisPoints,
+  ceilMultiplyByBasisPoints,
+  classifyBranchSalesKpiGrade,
+  DEFAULT_BRANCH_SALES_KPI_POLICY,
+  meetsCompletionThreshold,
+  POSTGRESQL_BIGINT_MAX,
+  selectBranchSalesKpiGrowthBand,
+  validateBranchSalesKpiGradeBands,
+  validateBranchSalesKpiGrowthBands,
+  validateBranchSalesKpiPolicy,
+  type BranchSalesKpiGradeBand,
+  type BranchSalesKpiGradeThreshold,
+  type BranchSalesKpiGrowthBand,
+  type BranchSalesKpiGrowthBehavior,
+  type BranchSalesKpiPolicy,
+  type BranchSalesKpiTargetCalculation,
+  type CalculateBranchSalesKpiTargetInput,
+} from "./branch-sales-kpi.js";
 
 export {
   branchAbbreviationFromCode,
@@ -71,6 +99,11 @@ export type ResourceAction =
   | "company-dashboard:read"
   | "manager-kpi:read"
   | "manager-kpi:write"
+  | "branch-sales-kpi:policy:read"
+  | "branch-sales-kpi:policy:write"
+  | "branch-sales-kpi:plan:read"
+  | "branch-sales-kpi:plan:write"
+  | "branch-sales-kpi:report:read"
   | "import:read"
   | "import:write"
   | "export-center:read"
@@ -122,7 +155,9 @@ export function can(actor: ActorContext, action: ResourceAction): boolean {
       action === "evidence:read" ||
       action === "branch-overview:read" ||
       action === "company-report:read" ||
-      action === "manager-kpi:read"
+      action === "manager-kpi:read" ||
+      action === "branch-sales-kpi:plan:read" ||
+      action === "branch-sales-kpi:report:read"
     );
   }
 

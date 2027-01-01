@@ -117,11 +117,11 @@
 ## ADR-012 — Branch monthly overview là projection, không phải aggregate nhập liệu
 
 - Trạng thái: Accepted
-- Production dependency mới: `@tanstack/react-virtual` 3.14.6, Recharts 3.9.2, ExcelJS 4.4.0 và peer `react-is` 19.2.8.
+- Production dependency mới: Recharts 3.9.2, ExcelJS 4.4.0 và peer `react-is` 19.2.8.
 - Quyết định: overview tháng được dựng trực tiếp từ staff/assignment, level history và một query attendance có include live metric/active violations; không tạo bảng monthly aggregate.
 - Quyết định: inline edit gọi lại attendance application service, dùng source record version và audit transaction hiện có. Batch paste gom tối đa một edit cho mỗi staff/date và trả kết quả từng cell.
 - Quyết định: level tại overview là level hiệu lực vào ngày cuối tháng theo khoảng `[effectiveFrom, effectiveTo)`; lịch sử level không hard-delete.
-- Quyết định: web grid ảo hóa cột ngày bằng TanStack Virtual; chart dùng Recharts; export XLSX server-side dùng ExcelJS với dữ liệu đã được authorize/scope trước khi tạo workbook.
+- Quyết định: chart dùng Recharts; export XLSX server-side dùng ExcelJS với dữ liệu đã được authorize/scope trước khi tạo workbook.
 - Supply-chain: workspace override `uuid` 11.1.1, `postcss` 8.5.17 và `sharp` 0.35.0 để loại advisory đã biết trong cây ExcelJS/Next; build/export tests là compatibility gate cho override transitive.
 - Lý do: giữ một source of truth, tránh lệch tổng giữa overview và employee detail, giới hạn DOM cho bảng 28–31 ngày, và tạo workbook typed/frozen có định dạng tiếng Việt.
 
@@ -281,7 +281,7 @@
 
 - Trạng thái: Accepted.
 - Lương theo công của rule `SIMPLE_MUTABLE` dùng `baseSalary × weightedWorkUnits /
-  standardPayableDays` và không chặn `weightedWorkUnits` ở số công chuẩn. Vì vậy công
+standardPayableDays` và không chặn `weightedWorkUnits` ở số công chuẩn. Vì vậy công
   thực tế lớn hơn công chuẩn có thể tạo lương theo công lớn hơn lương cơ bản.
 - Rule `VERSIONED` nâng cao tiếp tục tôn trọng `capAtStandardWorkdays` để không thay đổi
   ngầm các chính sách tùy chỉnh. Default của rule mới là không giới hạn.
@@ -290,3 +290,55 @@
   đã publish.
 - Tỷ lệ thử việc 85%/100%, tăng ca, thưởng, phạt và worksheet override giữ nguyên. Kỳ
   đang làm phải tính lại; ô lương theo công đã sửa tay vẫn ưu tiên cho tới khi được reset.
+
+## ADR-024 — KPI doanh số cơ sở là ledger riêng có snapshot
+
+- Trạng thái: Accepted.
+- KPI doanh số cơ sở dùng `BRANCH_SALES_KPI_POLICY` trong hạ tầng `RuleSet`/`RuleVersion`
+  versioned, tách biệt hoàn toàn với `KPI_TEMPLATE` và `ManagerKpiEvaluation` của KPI quản
+  lý đào tạo. Policy chỉ định các ngưỡng xếp loại bằng lower-bound basis points tăng dần;
+  không lưu hoặc thực thi biểu thức JavaScript.
+- `BranchSalesKpiPlan`, `BranchSalesKpiTarget` và `BranchSalesKpiResult` tạo ledger theo
+  company/branch/month. Plan publish và result close là snapshot bất biến; sửa sai tạo
+  plan revision hoặc result correction có lineage, actor, reason và audit. PostgreSQL
+  trigger chặn hard-delete, cross-company reference và update snapshot đã chốt.
+- Luồng giao KPI cố ý đơn giản: GM nhập trực tiếp target cuối cùng cho từng cơ sở. Target
+  lưu `inputSource = MANUAL_TARGET`; không tạo baseline kỳ trước, completion/growth band,
+  KPI công thức hoặc override giả để hợp thức hóa giá trị nhập tay.
+- Mỗi company chỉ có một `BRANCH_SALES_KPI_POLICY` rule set ở chế độ `VERSIONED`. Version
+  xếp loại của cả kỳ được resolve theo ngày đầu tháng nghiệp vụ và snapshot vào ledger,
+  kể cả khi kế hoạch được giao sau ngày đầu tháng.
+- Kế hoạch không bắt buộc publish đúng ngày đầu tháng; GM có thể giao muộn trong chính
+  tháng nghiệp vụ. `publishedAt` luôn là timestamp UTC do server ghi tại lần publish thực
+  tế, không backdate theo `businessMonth`. Plan/target đã publish không được sửa trực tiếp;
+  publish và revision đều chạy transaction, yêu cầu lý do và ghi audit.
+- Tiền/doanh số và completion snapshot dùng `BIGINT`; API serialize chuỗi. Domain chọn
+  band xếp loại bằng phép nhân chéo trên tỷ lệ thô. Phiếu giao tính các mốc grade từ target
+  snapshot thay vì lưu lặp cột 70%–140%.
+- Actual mặc định cộng `LiveDailyMetric.revenueAmount` theo `AttendanceDay.branchId`, tháng
+  nghiệp vụ `Asia/Ho_Chi_Minh`, record không archive và snapshot unit/scale của company.
+  GM override actual không ghi ngược attendance. Sau close, thay đổi dữ liệu nguồn không
+  làm đổi report đã snapshot.
+- GM nhận DTO nội bộ và toàn bộ lifecycle. Training Manager chỉ nhận projection target đã
+  publish/result đã close trong `activeBranchIds`; dữ liệu nội bộ không được trả ra ngoài
+  scope cơ sở từ session. Employee bị chặn.
+- Không thêm production dependency.
+
+## ADR-025: Import file qua server và giới hạn đăng nhập theo tài khoản
+
+- Trạng thái: Accepted.
+- File import dữ liệu cũ PUT vào `/api/imports/:id/upload` cùng origin; server kiểm tra quyền,
+  MIME, kích thước, SHA-256 và cấu trúc rồi mới ghi vào private bucket. Lý do giống luồng
+  evidence: Railway Bucket không có cấu hình CORS ổn định. Không còn presigned PUT nào cho browser.
+- Đăng nhập giới hạn 60 lần/10 phút theo IP (cơ sở dùng chung Wi-Fi) và 10 lần/10 phút theo cặp
+  tài khoản + IP. Đăng nhập đúng sẽ xóa bộ đếm của tài khoản. Khóa gồm IP để người ngoài không
+  thể cố tình khóa tài khoản người khác; định danh được băm SHA-256 trước khi lưu.
+- Dùng lại bảng `rate_limits`; không đổi schema và không thêm production dependency.
+
+## ADR-026 — Giao diện theo bộ màu logo và menu ngang
+
+- Màu, phông và bo góc khai báo một chỗ trong `@theme` của `apps/web/src/app/globals.css`. `brand-*` lấy từ logo ALD Group; `slate-*` được định nghĩa lại thành thang xám pha xanh. Trang mới dùng hai thang này, không thêm `sky`, `indigo`, `violet`; `amber` dành cho cảnh báo và ô chưa lưu, `rose` cho phạt và lỗi.
+- Phông Be Vietnam Pro tải lúc build bằng `next/font` rồi phục vụ từ chính máy chủ, trình duyệt không gọi Google. Máy build cần truy cập được Google Fonts.
+- Logo được import tĩnh để nằm trong `.next/static`, vì `Dockerfile.web` không sao chép thư mục `public`.
+- Từ 1280px dùng menu ngang; nhỏ hơn dùng ngăn kéo. Mục ít dùng (nhập/xuất, quản trị, bảo mật) nằm trong menu tài khoản. Phân quyền vẫn do `navigation-config.ts` và máy chủ quyết định, không đổi.
+- Ô số nguyên hiện dấu chấm hàng nghìn khi không sửa; dữ liệu gửi lên vẫn là chuỗi chữ số.

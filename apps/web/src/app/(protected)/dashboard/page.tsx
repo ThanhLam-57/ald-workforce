@@ -4,9 +4,11 @@ import type {
   PayrollPeriodDto,
 } from "@ald/contracts";
 import { DomainError, toBusinessDateString } from "@ald/domain";
+import { buttonClassName } from "@ald/ui";
 import Link from "next/link";
 
 import { DashboardFreshness } from "@/app/dashboard/dashboard-freshness";
+import { displayDate, displayMonth, payrollStatusLabel, StatStrip } from "@/app/dashboard/page-ui";
 import { getCompanyDashboard } from "@/server/company-dashboard-service";
 import { getManagerCompanyReport } from "@/server/company-report-service";
 import { listPayrollPeriods } from "@/server/payroll-service";
@@ -35,255 +37,220 @@ function minutes(value: number): string {
   return hours > 0 ? `${hours} giờ ${remaining} phút` : `${remaining} phút`;
 }
 
-function SummaryCard({
-  label,
-  value,
-  tone = "default",
-  hint,
-}: Readonly<{
-  label: string;
-  value: string;
-  tone?: "default" | "danger" | "success";
-  hint?: string;
-}>) {
-  const toneClass =
-    tone === "danger"
-      ? "border-rose-200 bg-rose-50"
-      : tone === "success"
-        ? "border-emerald-200 bg-emerald-50"
-        : "border-slate-200 bg-white";
+type Task = Readonly<{ count: number; href: string; label: string }>;
+
+function TaskList({ tasks }: Readonly<{ tasks: readonly Task[] }>) {
+  const open = tasks.filter((task) => task.count > 0);
   return (
-    <article
-      className={`min-w-0 rounded-2xl border p-5 shadow-sm [overflow-wrap:anywhere] ${toneClass}`}
-    >
-      <p className="break-words text-sm font-medium text-slate-600">{label}</p>
-      <p className="mt-3 break-words text-2xl font-semibold tracking-tight text-slate-950">
-        {value}
-      </p>
-      {hint ? (
-        <p className="mt-2 break-words text-xs leading-5 text-slate-500">{hint}</p>
-      ) : null}
-    </article>
+    <section>
+      <h2 className="text-lg font-semibold">Việc cần làm</h2>
+      {open.length === 0 ? (
+        <p className="mt-2 border-t-2 border-brand-700 py-3 text-[0.9375rem] text-slate-600">
+          Không còn việc nào trong tháng này.
+        </p>
+      ) : (
+        <ul className="mt-2 border-t-2 border-brand-700 text-[0.9375rem]">
+          {open.map((task) => (
+            <li className="border-b border-slate-200" key={task.label}>
+              <Link
+                className="flex min-h-12 items-center gap-3 py-2 hover:bg-brand-50"
+                href={task.href}
+              >
+                <strong className="min-w-9 rounded bg-amber-100 px-2 py-0.5 text-center text-amber-900">
+                  {task.count}
+                </strong>
+                <span className="min-w-0 flex-1">{task.label}</span>
+                <span className="font-semibold text-brand-700">Mở</span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
-function ActionLink({
-  href,
-  label,
-  description,
-}: Readonly<{ href: string; label: string; description: string }>) {
+function SectionLink({ href, children }: Readonly<{ href: string; children: string }>) {
   return (
-    <Link
-      className="group min-w-0 rounded-2xl border border-slate-200 bg-white p-5 [overflow-wrap:anywhere] shadow-sm transition hover:-translate-y-0.5 hover:border-sky-200 hover:shadow-md"
-      href={href}
-    >
-      <p className="break-words font-semibold text-slate-950 group-hover:text-sky-800">
-        {label}
-      </p>
-      <p className="mt-2 break-words text-sm leading-6 text-slate-600">{description}</p>
-      <span className="mt-4 inline-block text-sm font-semibold text-sky-700">Mở chức năng →</span>
+    <Link className="text-sm font-semibold text-brand-700 underline underline-offset-4" href={href}>
+      {children}
     </Link>
   );
 }
 
-async function GeneralManagerDashboard({
-  dashboard,
-}: Readonly<{ dashboard: CompanyDashboardDto }>) {
+function GeneralManagerDashboard({ dashboard }: Readonly<{ dashboard: CompanyDashboardDto }>) {
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <SummaryCard label="Tổng xu tháng" value={coins(dashboard.totals.revenueAmount)} />
-        <SummaryCard label="Tổng công" value={decimal(dashboard.totals.workUnits)} />
-        <SummaryCard
-          label="Tiền phạt"
-          tone={BigInt(dashboard.totals.penalties) > 0n ? "danger" : "default"}
-          value={money(dashboard.totals.penalties)}
-        />
-        <SummaryCard label="Tổng payroll" value={money(dashboard.totals.payrollTotal)} />
-        <SummaryCard
-          hint="Số ngày/nhân viên chưa có attendance đến hiện tại"
-          label="Thiếu chấm công"
-          tone={dashboard.totals.missingAttendance > 0 ? "danger" : "success"}
-          value={String(dashboard.totals.missingAttendance)}
-        />
-        <SummaryCard
-          label="Payroll chưa review"
-          tone={dashboard.totals.unreviewedPayroll > 0 ? "danger" : "success"}
-          value={String(dashboard.totals.unreviewedPayroll)}
-        />
-      </div>
-
-      <div className="mt-6 grid min-w-0 gap-6 xl:grid-cols-[1.35fr_1fr]">
-        <section className="min-w-0 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="flex min-w-0 flex-wrap items-center justify-between gap-4">
-            <div className="min-w-0">
-              <h2 className="font-semibold text-slate-950">Tình hình theo cơ sở</h2>
-              <p className="mt-1 text-sm text-slate-500">Tháng {dashboard.month}</p>
-            </div>
-            <Link
-              className="max-w-full break-words text-sm font-semibold text-sky-700 [overflow-wrap:anywhere]"
-              href="/company-report"
-            >
-              Xem báo cáo đầy đủ
-            </Link>
+      <StatStrip
+        className=""
+        items={[
+          { label: "Tổng xu", value: coins(dashboard.totals.revenueAmount) },
+          { label: "Tổng công", value: decimal(dashboard.totals.workUnits) },
+          {
+            label: "Tiền phạt",
+            value: money(dashboard.totals.penalties),
+            tone: BigInt(dashboard.totals.penalties) > 0n ? "danger" : "default",
+          },
+          { label: "Tổng lương", value: money(dashboard.totals.payrollTotal) },
+        ]}
+      />
+      <div className="mt-6 grid min-w-0 gap-x-10 gap-y-7 xl:grid-cols-[1.6fr_1fr]">
+        <section className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Theo cơ sở</h2>
+            <SectionLink href="/company-report">Xem báo cáo đầy đủ</SectionLink>
           </div>
-          {dashboard.branches.length ? (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full min-w-[42rem] text-left text-sm">
-                <thead className="text-xs uppercase tracking-wide text-slate-500">
-                  <tr>
-                    <th className="border-b border-slate-200 px-3 py-3">Cơ sở</th>
-                    <th className="border-b border-slate-200 px-3 py-3 text-right">Doanh số</th>
-                    <th className="border-b border-slate-200 px-3 py-3 text-right">Thiếu công</th>
-                    <th className="border-b border-slate-200 px-3 py-3">Payroll</th>
+          <div className="mt-1 overflow-x-auto">
+            <table className="attendance-table attendance-table-roomy min-w-[38rem] text-[0.9375rem]">
+              <thead>
+                <tr>
+                  <th className="text-left">Cơ sở</th>
+                  <th className="text-right">Doanh số</th>
+                  <th className="text-right">Ngày thiếu công</th>
+                  <th className="text-left">Bảng lương</th>
+                </tr>
+              </thead>
+              <tbody>
+                {dashboard.branches.map((branch) => (
+                  <tr key={branch.id}>
+                    <td>
+                      <span className="font-semibold">{branch.code}</span>
+                      <span className="ml-2 text-slate-500">{branch.name}</span>
+                    </td>
+                    <td className="text-right">{coins(branch.revenueAmount)}</td>
+                    <td className="text-right">
+                      {branch.missingAttendance > 0 ? (
+                        <span className="rounded bg-amber-100 px-1.5 py-0.5 font-medium text-amber-900">
+                          {branch.missingAttendance}
+                        </span>
+                      ) : (
+                        "0"
+                      )}
+                    </td>
+                    <td>{payrollStatusLabel(branch.payrollStatus)}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {dashboard.branches.map((branch) => (
-                    <tr key={branch.id}>
-                      <td className="border-b border-slate-100 px-3 py-3">
-                        <span className="font-semibold">{branch.code}</span>
-                        <span className="ml-2 text-slate-500">{branch.name}</span>
-                      </td>
-                      <td className="border-b border-slate-100 px-3 py-3 text-right">
-                        {coins(branch.revenueAmount)}
-                      </td>
-                      <td className="border-b border-slate-100 px-3 py-3 text-right">
-                        {branch.missingAttendance}
-                      </td>
-                      <td className="border-b border-slate-100 px-3 py-3">
-                        {branch.payrollStatus ?? "Chưa tạo"}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          ) : (
-            <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
-              Chưa có dữ liệu cơ sở trong tháng này.
-            </p>
-          )}
+                ))}
+                {dashboard.branches.length === 0 ? (
+                  <tr>
+                    <td className="text-slate-500" colSpan={4}>
+                      Chưa có dữ liệu cơ sở trong tháng này.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+          </div>
         </section>
 
-        <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <h2 className="font-semibold text-slate-950">Rule sắp hiệu lực</h2>
-          <p className="mt-1 text-sm text-slate-500">Trong 30 ngày tới</p>
+        <div className="grid content-start gap-7">
+          <TaskList
+            tasks={[
+              {
+                count: dashboard.totals.missingAttendance,
+                href: "/attendance",
+                label: "ngày chưa chấm công",
+              },
+              {
+                count: dashboard.totals.unreviewedPayroll,
+                href: "/payroll",
+                label: "bảng lương chưa chốt",
+              },
+            ]}
+          />
           {dashboard.upcomingRules.length ? (
-            <ul className="mt-4 divide-y divide-slate-100">
-              {dashboard.upcomingRules.slice(0, 6).map((rule) => (
-                <li className="py-3" key={rule.id}>
-                  <p className="text-sm font-semibold text-slate-900">{rule.ruleSetName}</p>
-                  <p className="mt-1 text-xs text-slate-500">
-                    Version {rule.versionNo} · hiệu lực {rule.effectiveFrom}
-                  </p>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="mt-4 rounded-xl bg-emerald-50 p-4 text-sm text-emerald-800">
-              Không có rule mới sắp hiệu lực.
-            </p>
-          )}
-        </section>
+            <section>
+              <h2 className="text-lg font-semibold">Quy định sắp áp dụng</h2>
+              <ul className="mt-2 border-t-2 border-brand-700 text-[0.9375rem]">
+                {dashboard.upcomingRules.slice(0, 6).map((rule) => (
+                  <li
+                    className="flex min-h-11 items-center justify-between gap-3 border-b border-slate-200 py-2"
+                    key={rule.id}
+                  >
+                    <span className="min-w-0">{rule.ruleSetName}</span>
+                    <span className="shrink-0 text-slate-500">
+                      từ {displayDate(rule.effectiveFrom)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          ) : null}
+        </div>
       </div>
     </>
   );
 }
 
-function ManagerDashboard({
-  report,
-}: Readonly<{
-  report: ManagerCompanyReportDto;
-}>) {
+function ManagerDashboard({ report }: Readonly<{ report: ManagerCompanyReportDto }>) {
   const staffIds = new Set(
     report.branches.flatMap((branch) => branch.staff.map((row) => row.staff.id)),
   );
   const totals = report.totals;
 
+  if (report.branches.length === 0) {
+    return (
+      <p className="rounded-lg bg-amber-50 p-4 text-sm text-amber-900">
+        Bạn chưa được phân công cơ sở. Hãy báo Tổng quản lý.
+      </p>
+    );
+  }
   return (
     <>
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4 2xl:grid-cols-8">
-        <SummaryCard label="Cơ sở được phân công" value={String(report.branches.length)} />
-        <SummaryCard label="Nhân sự trong phạm vi" value={String(staffIds.size)} />
-        <SummaryCard label="Tổng xu tháng" value={coins(totals.revenueAmount)} />
-        <SummaryCard label="Tổng công" value={decimal(totals.workUnits)} />
-        <SummaryCard label="Live" value={minutes(totals.actualLiveMinutes)} />
-        <SummaryCard label="Tăng ca" value={minutes(totals.overtimeMinutes)} />
-        <SummaryCard
-          label="Phạt đang hiệu lực"
-          tone={BigInt(totals.penalties) > 0n ? "danger" : "default"}
-          value={money(totals.penalties)}
-        />
-        <SummaryCard
-          label="Thiếu chấm công"
-          tone={totals.missingAttendance > 0 ? "danger" : "success"}
-          value={String(totals.missingAttendance)}
-        />
-      </div>
-      {report.branches.length === 0 ? (
-        <p className="mt-4 rounded-xl bg-amber-50 p-4 text-sm text-amber-800">
-          Bạn chưa được phân công cơ sở.
-        </p>
-      ) : null}
-
-      {report.branches.length > 0 ? (
-        <section className="mt-6 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 px-5 py-4">
-            <div>
-              <h2 className="font-semibold text-slate-950">Tình hình theo cơ sở</h2>
-              <p className="mt-1 text-sm text-slate-500">
-                Chỉ hiển thị dữ liệu vận hành trong phạm vi đang được phân công.
-              </p>
-            </div>
-            <Link className="text-sm font-semibold text-sky-700" href="/company-report">
-              Xem báo cáo chi tiết
-            </Link>
+      <StatStrip
+        className=""
+        items={[
+          { label: "Nhân viên", value: String(staffIds.size) },
+          { label: "Tổng xu", value: coins(totals.revenueAmount) },
+          { label: "Tổng công", value: decimal(totals.workUnits) },
+          { label: "Live", value: minutes(totals.actualLiveMinutes) },
+          { label: "Tăng ca", value: minutes(totals.overtimeMinutes) },
+          {
+            label: "Tiền phạt",
+            value: money(totals.penalties),
+            tone: BigInt(totals.penalties) > 0n ? "danger" : "default",
+          },
+        ]}
+      />
+      <div className="mt-6 grid min-w-0 gap-x-10 gap-y-7 xl:grid-cols-[1.6fr_1fr]">
+        <section className="min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold">Theo cơ sở</h2>
+            <SectionLink href="/company-report">Xem báo cáo chi tiết</SectionLink>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[760px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+          <div className="mt-1 overflow-x-auto">
+            <table className="attendance-table attendance-table-roomy min-w-[44rem] text-[0.9375rem]">
+              <thead>
                 <tr>
-                  <th className="px-4 py-3">Cơ sở</th>
-                  <th className="px-4 py-3 text-right">Nhân viên</th>
-                  <th className="px-4 py-3 text-right">Tổng xu</th>
-                  <th className="px-4 py-3 text-right">Tổng công</th>
-                  <th className="px-4 py-3 text-right">Live</th>
-                  <th className="px-4 py-3 text-right">Phạt</th>
+                  <th className="text-left">Cơ sở</th>
+                  <th className="text-right">Nhân viên</th>
+                  <th className="text-right">Tổng xu</th>
+                  <th className="text-right">Công</th>
+                  <th className="text-right">Live</th>
+                  <th className="text-right">Phạt</th>
                 </tr>
               </thead>
               <tbody>
                 {report.branches.map((branch) => (
-                  <tr className="border-t border-slate-100" key={branch.branch.id}>
-                    <td className="px-4 py-3">
+                  <tr key={branch.branch.id}>
+                    <td>
                       <span className="font-semibold">{branch.branch.code}</span>
                       <span className="ml-2 text-slate-500">{branch.branch.name}</span>
                     </td>
-                    <td className="px-4 py-3 text-right">{branch.staff.length}</td>
-                    <td className="px-4 py-3 text-right">{coins(branch.totals.revenueAmount)}</td>
-                    <td className="px-4 py-3 text-right">{decimal(branch.totals.workUnits)}</td>
-                    <td className="px-4 py-3 text-right">
-                      {minutes(branch.totals.actualLiveMinutes)}
-                    </td>
-                    <td className="px-4 py-3 text-right">{money(branch.totals.penalties)}</td>
+                    <td className="text-right">{branch.staff.length}</td>
+                    <td className="text-right">{coins(branch.totals.revenueAmount)}</td>
+                    <td className="text-right">{decimal(branch.totals.workUnits)}</td>
+                    <td className="text-right">{minutes(branch.totals.actualLiveMinutes)}</td>
+                    <td className="text-right">{money(branch.totals.penalties)}</td>
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
         </section>
-      ) : null}
-
-      <div className="mt-6 grid gap-4 md:grid-cols-2">
-        <ActionLink
-          description="Cập nhật attendance, Live, công, tăng ca và ghi nhận lỗi theo từng ngày."
-          href="/attendance"
-          label="Nhập chấm công tháng"
-        />
-        <ActionLink
-          description="Kiểm tra tổng doanh số, công, Live và tiền phạt của toàn cơ sở."
-          href="/branch-overview"
-          label="Kiểm tra bảng tổng quan"
+        <TaskList
+          tasks={[
+            { count: totals.missingAttendance, href: "/attendance", label: "ngày chưa chấm công" },
+          ]}
         />
       </div>
     </>
@@ -292,40 +259,37 @@ function ManagerDashboard({
 
 function EmployeeDashboard({ period }: Readonly<{ period: PayrollPeriodDto | null }>) {
   const entry = period?.entries[0] ?? null;
-
   return (
-    <div className="grid gap-6 xl:grid-cols-[1fr_1.2fr]">
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">
-        <p className="text-sm font-medium text-slate-500">Phiếu lương gần nhất</p>
-        {period && entry ? (
-          <>
-            <p className="mt-3 text-lg font-semibold text-slate-950">
-              Tháng {period.month} · {period.branch.name}
-            </p>
-            <p className="mt-4 text-3xl font-semibold text-sky-800">{money(entry.totalIncome)}</p>
-            <p className="mt-2 text-sm text-slate-500">Thu nhập sau phạt và tạm ứng</p>
-          </>
-        ) : (
-          <p className="mt-4 rounded-xl bg-slate-50 p-4 text-sm leading-6 text-slate-600">
-            Chưa có phiếu lương được publish hoặc tính năng self-service đang tắt.
-          </p>
-        )}
-        <Link className="mt-5 inline-block text-sm font-semibold text-sky-700" href="/my-payslips">
-          Mở phiếu lương của tôi →
-        </Link>
-      </section>
-      <section className="grid gap-4 sm:grid-cols-2">
-        <ActionLink
-          description="Xem breakdown ngày, thưởng, phạt và file payslip đã publish."
+    <div className="max-w-xl">
+      {period && entry ? (
+        <section className="border-t-2 border-brand-700 pt-4">
+          <h2 className="text-[0.9375rem] text-slate-600">
+            Thực nhận tháng {displayMonth(period.month)}, {period.branch.name}
+          </h2>
+          <p className="mt-1 text-4xl font-bold text-brand-700">{money(entry.totalIncome)}</p>
+        </section>
+      ) : (
+        <p className="rounded-lg bg-slate-50 p-4 text-[0.9375rem] leading-6 text-slate-600">
+          Bạn chưa có phiếu lương nào được gửi, hoặc công ty đang tắt phần tự xem phiếu.
+        </p>
+      )}
+      <div className="mt-5 flex flex-wrap gap-3">
+        <Link
+          className={buttonClassName({ className: "min-h-11 max-sm:flex-1" })}
           href="/my-payslips"
-          label="Phiếu lương đã công bố"
-        />
-        <ActionLink
-          description="Đổi mật khẩu và kiểm tra chính sách bảo vệ tài khoản."
+        >
+          Xem phiếu lương
+        </Link>
+        <Link
+          className={buttonClassName({
+            className: "min-h-11 max-sm:flex-1",
+            variant: "secondary",
+          })}
           href="/settings/security"
-          label="Bảo mật tài khoản"
-        />
-      </section>
+        >
+          Đổi mật khẩu
+        </Link>
+      </div>
     </div>
   );
 }
@@ -339,11 +303,9 @@ export default async function DashboardPage() {
     return (
       <>
         <PageHeader
-          description="Theo dõi doanh số, công, phạt, payroll và các việc cần xử lý trong tháng."
-          eyebrow="Trung tâm điều hành"
-          title="Tổng quan công ty"
+          actions={<DashboardFreshness />}
+          title={`Tổng quan công ty, tháng ${displayMonth(month)}`}
         />
-        <DashboardFreshness />
         <GeneralManagerDashboard dashboard={dashboard} />
       </>
     );
@@ -354,11 +316,9 @@ export default async function DashboardPage() {
     return (
       <>
         <PageHeader
-          description="Theo dõi nhanh phạm vi được phân công và tiếp tục các tác vụ vận hành tháng."
-          eyebrow="Không gian quản lý"
-          title="Tổng quan cơ sở"
+          actions={<DashboardFreshness />}
+          title={`Tổng quan cơ sở, tháng ${displayMonth(month)}`}
         />
-        <DashboardFreshness />
         <ManagerDashboard report={report} />
       </>
     );
@@ -372,12 +332,7 @@ export default async function DashboardPage() {
   }
   return (
     <>
-      <PageHeader
-        description="Xem thông tin đã được công bố và quản lý bảo mật tài khoản cá nhân."
-        eyebrow="Không gian cá nhân"
-        title="Tổng quan của tôi"
-      />
-      <DashboardFreshness />
+      <PageHeader title="Tổng quan của tôi" />
       <EmployeeDashboard period={recentPeriod} />
     </>
   );

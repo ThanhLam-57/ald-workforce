@@ -16,6 +16,8 @@ import {
   type PayrollPeriodEnsureInput,
   type PayrollRevisionCreateInput,
   type PayrollWorksheetSaveInput,
+  type PayslipSelfServiceSettingDto,
+  type PayslipSelfServiceSettingUpdateInput,
   type SalaryConfig,
 } from "@ald/contracts";
 import { prisma, type Prisma } from "@ald/db";
@@ -254,8 +256,54 @@ async function verifyEmployeeSelfService(
     select: { id: true },
   });
   if (!company) {
-    throw new DomainError("FORBIDDEN", "Self-service chưa được bật cho công ty.");
+    throw new DomainError("FORBIDDEN", "Công ty chưa mở tính năng xem phiếu lương trực tuyến.");
   }
+}
+
+export async function getPayslipSelfServiceSetting(
+  actor: ActorContext,
+): Promise<PayslipSelfServiceSettingDto> {
+  requirePayrollWrite(actor);
+  const company = await prisma.company.findFirst({
+    where: { id: actor.companyId },
+    select: { selfServiceEnabled: true, version: true },
+  });
+  if (!company) throw new DomainError("NOT_FOUND", "Không tìm thấy công ty.");
+  return { enabled: company.selfServiceEnabled, version: company.version };
+}
+
+export async function updatePayslipSelfServiceSetting(
+  actor: ActorContext,
+  input: PayslipSelfServiceSettingUpdateInput,
+  metadata: RequestMetadata,
+): Promise<PayslipSelfServiceSettingDto> {
+  requirePayrollWrite(actor);
+  return prisma.$transaction(async (tx) => {
+    const current = await tx.company.findFirst({
+      where: { id: actor.companyId },
+      select: { selfServiceEnabled: true },
+    });
+    // Điều kiện version nằm trong câu UPDATE để hai yêu cầu đồng thời không ghi đè nhau.
+    const result = await tx.company.updateMany({
+      where: { id: actor.companyId, version: input.version },
+      data: { selfServiceEnabled: input.enabled, version: { increment: 1 } },
+    });
+    if (!current || result.count !== 1) {
+      throw new DomainError("CONFLICT", "Cài đặt công ty đã thay đổi. Hãy tải lại trang.");
+    }
+    const updated = { enabled: input.enabled, version: input.version + 1 };
+    await appendAudit(tx, {
+      actor,
+      action: "PAYSLIP_SELF_SERVICE_UPDATE",
+      entityType: "Company",
+      entityId: actor.companyId,
+      reason: systemAuditReason("PAYSLIP_SELF_SERVICE_UPDATED"),
+      before: { enabled: current.selfServiceEnabled, version: input.version },
+      after: updated,
+      metadata,
+    });
+    return updated;
+  });
 }
 
 async function loadPeriodForActor(

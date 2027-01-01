@@ -1,7 +1,7 @@
 import { prisma } from "@ald/db";
 import { prismaAdapter } from "@better-auth/prisma-adapter";
-import { createHash } from "node:crypto";
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware, getIp } from "better-auth/api";
 import { nextCookies } from "better-auth/next-js";
 import { admin as adminPlugin, twoFactor, username } from "better-auth/plugins";
 
@@ -12,53 +12,14 @@ import {
   trainingManagerAuthRole,
 } from "./auth-permissions";
 import { resolveAppUrl, resolveTrustedOrigins } from "./app-url";
-
-function requiredProductionValue(
-  value: string | undefined,
-  name: string,
-  localFallback: string,
-): string {
-  if (value) {
-    return value;
-  }
-  if (process.env.NODE_ENV === "production") {
-    throw new Error(`${name} là bắt buộc trong production.`);
-  }
-  return localFallback;
-}
-
-function optionalSecretValue(name: string): string | undefined {
-  const value = process.env[name]?.trim();
-  if (!value || value.includes("<") || value.includes(">")) {
-    return undefined;
-  }
-  return value;
-}
-
-function resolveAuthSecret(): string {
-  const explicitSecret = optionalSecretValue("BETTER_AUTH_SECRET");
-  if (explicitSecret) {
-    return explicitSecret;
-  }
-
-  const railwaySeed = [
-    process.env.RAILWAY_PROJECT_ID,
-    process.env.RAILWAY_ENVIRONMENT_ID,
-    process.env.RAILWAY_SERVICE_ID,
-    process.env.RAILWAY_PUBLIC_DOMAIN,
-  ]
-    .filter(Boolean)
-    .join(":");
-  if (railwaySeed) {
-    return createHash("sha256").update(`ald-workforce:${railwaySeed}`).digest("hex");
-  }
-
-  return requiredProductionValue(
-    undefined,
-    "BETTER_AUTH_SECRET",
-    "local-only-change-me-ald-workforce-32-chars",
-  );
-}
+import { resolveAuthSecret } from "./auth-secret";
+import {
+  clearSignInAttempts,
+  registerSignInAttempt,
+  SIGN_IN_IP_MAX_ATTEMPTS,
+  SIGN_IN_WINDOW_SECONDS,
+  signInAttemptKey,
+} from "./sign-in-rate-limit";
 
 const appUrl = resolveAppUrl();
 const secret = resolveAuthSecret();
@@ -161,12 +122,28 @@ export const auth = betterAuth({
     window: 60,
     max: 60,
     customRules: {
-      "/sign-in/email": { window: 600, max: 10 },
-      "/sign-in/username": { window: 600, max: 10 },
+      "/sign-in/email": { window: SIGN_IN_WINDOW_SECONDS, max: SIGN_IN_IP_MAX_ATTEMPTS },
+      "/sign-in/username": { window: SIGN_IN_WINDOW_SECONDS, max: SIGN_IN_IP_MAX_ATTEMPTS },
       "/two-factor/verify-totp": { window: 300, max: 8 },
       "/two-factor/verify-backup-code": { window: 300, max: 5 },
       "/change-password": { window: 600, max: 5 },
     },
+  },
+  hooks: {
+    before: createAuthMiddleware(async (ctx) => {
+      if (!ctx.request) return;
+      const key = signInAttemptKey(ctx.path, ctx.body, getIp(ctx.request, ctx.context.options));
+      if (key && !(await registerSignInAttempt(key))) {
+        throw new APIError("TOO_MANY_REQUESTS", {
+          message: "Đăng nhập sai quá nhiều lần. Vui lòng thử lại sau 10 phút.",
+        });
+      }
+    }),
+    after: createAuthMiddleware(async (ctx) => {
+      if (!ctx.request || ctx.context.returned instanceof APIError) return;
+      const key = signInAttemptKey(ctx.path, ctx.body, getIp(ctx.request, ctx.context.options));
+      if (key) await clearSignInAttempts(key);
+    }),
   },
   trustedOrigins,
   disabledPaths: [

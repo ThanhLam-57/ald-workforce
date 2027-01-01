@@ -7,9 +7,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { appendSecureAudit, listAuditLogs } from "./audit-service";
 import {
   commitImport,
-  completeImportUpload,
   presignImportUpload,
   previewImport,
+  uploadImportFile,
 } from "./import-service";
 import type { RequestMetadata } from "./request-metadata";
 
@@ -240,13 +240,51 @@ describe("import idempotency and branch scope", () => {
       metadata,
     );
     expect(created.upload).not.toBeNull();
-    const uploaded = await fetch(created.upload!.url, {
-      method: "PUT",
-      headers: created.upload!.headers,
-      body,
-    });
-    expect(uploaded.ok).toBe(true);
-    const completed = await completeImportUpload(gm, created.job.id, metadata);
+    expect(created.upload!.url).toBe(`/api/imports/${created.job.id}/upload`);
+    const uploadRequest = (content: Uint8Array<ArrayBuffer>, contentType = "text/csv") =>
+      new Request(`http://localhost${created.upload!.url}`, {
+        method: "PUT",
+        headers: { "Content-Type": contentType },
+        body: content,
+      });
+
+    await expect(
+      uploadImportFile(manager, created.job.id, uploadRequest(new Uint8Array(body)), metadata),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      uploadImportFile(gm, created.job.id, uploadRequest(new Uint8Array(body.length)), metadata),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      uploadImportFile(
+        gm,
+        created.job.id,
+        uploadRequest(new Uint8Array(body), "application/pdf"),
+        metadata,
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+
+    // Lượt tải bị lỗi vẫn phải tải lại được bằng chính file đó.
+    const retried = await presignImportUpload(
+      gm,
+      {
+        template: "BRANCHES",
+        idempotencyKey: `csv-commit-${runId}`,
+        originalFileName: "branches-valid.csv",
+        mimeType: "text/csv",
+        sizeBytes: body.length,
+        checksumSha256,
+        branchId: null,
+      },
+      metadata,
+    );
+    expect(retried).toMatchObject({ duplicate: true, upload: created.upload });
+
+    const completed = await uploadImportFile(
+      gm,
+      created.job.id,
+      uploadRequest(new Uint8Array(body)),
+      metadata,
+    );
     expect(completed.status).toBe("UPLOADED");
     const preview = await previewImport(
       gm,
@@ -255,12 +293,7 @@ describe("import idempotency and branch scope", () => {
       metadata,
     );
     expect(preview).toMatchObject({ status: "VALIDATED", validRows: 1, errorRows: 0 });
-    const committed = await commitImport(
-      gm,
-      created.job.id,
-      { confirm: true },
-      metadata,
-    );
+    const committed = await commitImport(gm, created.job.id, { confirm: true }, metadata);
     expect(committed).toMatchObject({ status: "SUCCEEDED", committedRows: 1 });
     expect(await prisma.branch.count({ where: { companyId, code: branchCode } })).toBe(1);
     expect(

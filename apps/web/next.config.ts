@@ -12,6 +12,11 @@ const nextConfig: NextConfig = {
     "/api/exports/company-report": ["assets/fonts/*"],
   },
   poweredByHeader: false,
+  experimental: {
+    // Mặc định Next cắt body ở 10 MB khi có proxy.ts, làm hỏng file import hợp lệ tới 20 MB.
+    // Từng route vẫn tự giới hạn dung lượng chặt hơn khi đọc body.
+    proxyClientMaxBodySize: "21mb",
+  },
   reactStrictMode: true,
   serverExternalPackages: ["@prisma/adapter-pg", "pdfkit", "pg"],
   transpilePackages: ["@ald/contracts", "@ald/db", "@ald/domain", "@ald/ui"],

@@ -164,13 +164,12 @@ test("GM hoàn tác nghỉ việc do bấm nhầm rồi tiếp tục chỉnh s�
   expect(terminateResponse.ok, terminateResponse.body).toBe(true);
 
   await page.goto("/staff");
-  await page.getByRole("button", { name: "Hiện nhân viên đã nghỉ" }).click();
   await page.getByLabel("Cơ sở").selectOption(branch!.id);
   await page.getByLabel("Trạng thái").selectOption("TERMINATED");
 
   const row = page.getByRole("row").filter({ hasText: staffCode });
   await expect(row).toContainText("Đã nghỉ việc");
-  await row.getByRole("button", { name: "Xem hồ sơ" }).click();
+  await row.getByRole("button").click();
 
   const profile = page.getByRole("dialog", { name: /Hồ sơ nhân viên/ });
   await expect(profile.getByText(/Đã nghỉ việc từ/)).toBeVisible();
@@ -210,6 +209,9 @@ test("GM hoàn tác nghỉ việc do bấm nhầm rồi tiếp tục chỉnh s�
   await expect(profile.getByRole("button", { name: "Đóng", exact: true })).toBeFocused();
   await profile.getByRole("button", { name: "Chỉnh sửa" }).click();
   await profile.getByLabel("Họ và tên").fill("Nhân viên đã sửa " + suffix);
+  page.once("dialog", (dialog) => void dialog.dismiss());
+  await page.keyboard.press("Escape");
+  await expect(profile.getByLabel("Họ và tên")).toHaveValue("Nhân viên đã sửa " + suffix);
   await profile.getByRole("button", { name: "Lưu thay đổi" }).click();
   await expect(profile.getByText("Đã lưu thay đổi hồ sơ nhân viên.")).toBeVisible();
 
@@ -298,12 +300,11 @@ test("GM khôi phục thủ công dữ liệu nghỉ việc cũ thiếu snapshot
   await appendLegacyTerminationAudit(created.data.id);
 
   await page.goto("/staff");
-  await page.getByRole("button", { name: "Hiện nhân viên đã nghỉ" }).click();
   await page.getByLabel("Cơ sở").selectOption(branch!.id);
   await page.getByLabel("Trạng thái").selectOption("TERMINATED");
 
   const row = page.getByRole("row").filter({ hasText: staffCode });
-  await row.getByRole("button", { name: "Xem hồ sơ" }).click();
+  await row.getByRole("button").click();
   const profile = page.getByRole("dialog", { name: /Hồ sơ nhân viên/ });
   await profile.getByRole("button", { name: "Hoàn tác nghỉ việc" }).click();
 
@@ -414,5 +415,5 @@ test("quản lý đào tạo không được hoàn tác nghỉ việc", async ({
   );
   expect(response.status).toBe(403);
 
-  await expect(page.getByRole("button", { name: "Hiện nhân viên đã nghỉ" })).toHaveCount(0);
+  await expect(page.getByLabel("Trạng thái").locator('option[value="TERMINATED"]')).toHaveCount(0);
 });

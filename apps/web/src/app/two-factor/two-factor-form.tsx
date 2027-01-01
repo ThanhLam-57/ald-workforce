@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { useState, type FormEvent } from "react";
 
 import { authClient } from "@/lib/auth-client";
+import type { ConnectLoginScope } from "@/server/connect-login";
 
-export function TwoFactorForm() {
+export function TwoFactorForm({ connect }: { connect: ConnectLoginScope | undefined }) {
   const router = useRouter();
   const [code, setCode] = useState("");
   const [backupMode, setBackupMode] = useState(false);
@@ -24,6 +25,10 @@ export function TwoFactorForm() {
     setPending(false);
     if (result.error) {
       setError("Mã xác thực không đúng, đã dùng hoặc tài khoản đang tạm khóa.");
+      return;
+    }
+    if (connect) {
+      window.location.replace(`/login?connect=${connect}`);
       return;
     }
     router.replace("/dashboard");
@@ -56,7 +61,7 @@ export function TwoFactorForm() {
         {pending ? "Đang xác thực…" : "Xác thực"}
       </Button>
       <button
-        className="w-full text-sm text-sky-700 underline"
+        className="w-full text-sm text-brand-700 underline"
         onClick={() => {
           setBackupMode((value) => !value);
           setCode("");

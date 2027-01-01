@@ -113,12 +113,11 @@ test("GM thiết lập thưởng theo xu, thưởng tháng và ngày áp dụng 
 
   await page.goto("/rules");
   await expect(page.getByRole("heading", { name: "Thưởng, phạt & lương" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Thiết lập quy định" })).toBeVisible();
 
   await expect(page.getByLabel("Số ngày làm việc để nhận chuyên cần")).toHaveValue("26");
   await expect(page.getByText("ngày 0,5 công vẫn tính là một ngày")).toBeVisible();
   await page.getByLabel("Số ngày làm việc để nhận chuyên cần").fill("27");
-  await page.getByLabel("achievementBonus bậc 1").fill("250000");
+  await page.getByLabel("Thưởng thành tựu bậc 1").fill("250000");
   await page.getByLabel("Ngày áp dụng thưởng tháng").fill("2026-06-01");
   await page.getByRole("button", { name: "Lưu & áp dụng thưởng tháng" }).click();
 
@@ -149,7 +148,7 @@ test("GM thiết lập thưởng theo xu, thưởng tháng và ngày áp dụng 
   await page.getByLabel("Nguồn giờ chuẩn lỗi 1").selectOption("RULE_FIXED");
   await page.getByLabel("Giờ bắt đầu ca 1").fill("09:00");
   await page.getByLabel("Số phút du di 1").fill("15");
-  await expect(page.getByText(/Check-in đến.*09:15.*không bị phạt/)).toBeVisible();
+  await expect(page.getByText(/Vào đến.*09:15.*không bị phạt/)).toBeVisible();
   await page.getByRole("button", { name: "Lưu & áp dụng bảng phạt" }).click();
   expect(penaltyRequest).toMatchObject({
     items: [

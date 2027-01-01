@@ -10,12 +10,14 @@ import {
   ensurePayrollPeriod,
   getPayrollPeriod,
   getPayrollPrintData,
+  getPayslipSelfServiceSetting,
   listPayrollBranches,
   listPayrollPeriods,
   lockPayrollPeriod,
   reviewPayrollPeriod,
   savePayrollWorksheet,
   sendPayrollPeriod,
+  updatePayslipSelfServiceSetting,
 } from "./payroll-service";
 import { getPayrollExport, getPayrollExportDownload } from "./payroll-export-service";
 
@@ -890,6 +892,47 @@ describe("payroll lifecycle, snapshot và authorization", () => {
     await expect(listPayrollPeriods(manager, { branchId, month: "2026-07" })).rejects.toMatchObject(
       { code: "FORBIDDEN" } satisfies Partial<DomainError>,
     );
+  });
+
+  it("chỉ GM bật/tắt được xem phiếu lương, có audit và chặn ghi đè", async () => {
+    const initial = await getPayslipSelfServiceSetting(gm);
+    expect(initial.enabled).toBe(true);
+    for (const actor of [manager, employee]) {
+      await expect(getPayslipSelfServiceSetting(actor)).rejects.toMatchObject({
+        code: "FORBIDDEN",
+      });
+      await expect(
+        updatePayslipSelfServiceSetting(
+          actor,
+          { enabled: false, version: initial.version },
+          metadata,
+        ),
+      ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    }
+
+    const disabled = await updatePayslipSelfServiceSetting(
+      gm,
+      { enabled: false, version: initial.version },
+      metadata,
+    );
+    expect(disabled).toEqual({ enabled: false, version: initial.version + 1 });
+    await expect(listPayrollPeriods(employee, {})).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(
+      updatePayslipSelfServiceSetting(gm, { enabled: true, version: initial.version }, metadata),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+
+    const enabled = await updatePayslipSelfServiceSetting(
+      gm,
+      { enabled: true, version: disabled.version },
+      metadata,
+    );
+    expect(enabled.enabled).toBe(true);
+    await expect(listPayrollPeriods(employee, {})).resolves.toBeInstanceOf(Array);
+    expect(
+      await prisma.auditLog.count({
+        where: { companyId, action: "PAYSLIP_SELF_SERVICE_UPDATE", actorUserId: gm.userId },
+      }),
+    ).toBe(2);
   });
 
   it("in trực tiếp chỉ đọc dữ liệu đã lưu, có audit và giữ payroll scope", async () => {

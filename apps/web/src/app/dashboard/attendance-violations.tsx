@@ -9,6 +9,7 @@ import type {
 import { useState, type ChangeEvent, type FormEvent } from "react";
 
 import { activeViolationBadges } from "./attendance-violations-view";
+import { IntegerInput } from "./integer-input";
 
 type ApiPayload = Readonly<{
   data?: unknown;
@@ -94,7 +95,7 @@ async function sha256Base64(file: File): Promise<string> {
 
 function assertSameOriginEvidenceUploadUrl(url: string): void {
   if (url.startsWith("/api/evidence/") && !url.startsWith("//")) return;
-  throw new Error("API không trả về đường dẫn tải evidence nội bộ hợp lệ.");
+  throw new Error("API không trả về đường dẫn tải ảnh minh chứng hợp lệ.");
 }
 
 async function putEvidence(url: string, headers: Readonly<Record<string, string>>, file: File) {
@@ -157,7 +158,7 @@ function EvidenceThumbnail({ evidenceId, name }: Readonly<{ evidenceId: string; 
     />
   ) : (
     <button
-      className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-slate-300 p-1 text-center text-xs text-sky-700"
+      className="flex h-16 w-16 items-center justify-center rounded-lg border border-dashed border-slate-300 p-1 text-center text-xs text-brand-700"
       disabled={error}
       onClick={() => void load()}
       type="button"
@@ -248,7 +249,7 @@ export function AttendanceViolations({
 
   async function openEditor() {
     if (!attendanceId) {
-      setMessage("Hãy lưu attendance trước khi thêm lỗi.");
+      setMessage("Hãy lưu chấm công trước khi thêm lỗi.");
       return;
     }
     setPending(true);
@@ -313,7 +314,7 @@ export function AttendanceViolations({
         return;
       }
       resetViolationForm();
-      setMessage("Đã thêm lỗi và snapshot mức phạt.");
+      setMessage("Đã thêm lỗi với mức phạt hiện tại.");
       onChanged();
     } catch {
       setMessage("Không thể kết nối máy chủ để thêm lỗi. Hãy thử lại.");
@@ -336,7 +337,7 @@ export function AttendanceViolations({
         setMessage(responseErrorMessage(response, payload, "Không thể hủy lỗi"));
         return;
       }
-      setMessage("Đã hủy lỗi; record và snapshot vẫn được giữ.");
+      setMessage("Đã hủy lỗi. Lỗi này vẫn còn trong lịch sử.");
       onChanged();
     } catch {
       setMessage("Không thể kết nối máy chủ để hủy lỗi. Hãy thử lại.");
@@ -350,11 +351,11 @@ export function AttendanceViolations({
     event.target.value = "";
     if (!file) return;
     if (!(EVIDENCE_MIME_TYPES as readonly string[]).includes(file.type)) {
-      setMessage("Chỉ chấp nhận evidence JPEG, PNG hoặc WebP.");
+      setMessage("Chỉ chấp nhận ảnh JPEG, PNG hoặc WebP.");
       return;
     }
     if (file.size < 1 || file.size > EVIDENCE_MAX_SIZE_BYTES) {
-      setMessage("Mỗi ảnh evidence phải có dung lượng từ 1 byte đến 10 MB.");
+      setMessage("Mỗi ảnh phải có dung lượng từ 1 byte đến 10 MB.");
       return;
     }
     setPending(true);
@@ -378,12 +379,12 @@ export function AttendanceViolations({
           responseErrorMessage(
             presignResponse,
             presignPayload,
-            "Không thể chuẩn bị upload evidence",
+            "Không thể chuẩn bị tải ảnh minh chứng",
           ),
         );
       }
       if (!validEvidencePresignData(presignPayload.data)) {
-        throw new Error("Phản hồi chuẩn bị upload evidence không hợp lệ. Hãy thử lại.");
+        throw new Error("Phản hồi chuẩn bị tải ảnh minh chứng không hợp lệ. Hãy thử lại.");
       }
       const result = presignPayload.data;
       assertSameOriginEvidenceUploadUrl(result.upload.url);
@@ -392,13 +393,13 @@ export function AttendanceViolations({
       const uploadPayload = await apiPayload(uploadResponse);
       if (!uploadResponse.ok) {
         throw new Error(
-          responseErrorMessage(uploadResponse, uploadPayload, "Không thể upload evidence"),
+          responseErrorMessage(uploadResponse, uploadPayload, "Không thể tải ảnh minh chứng lên"),
         );
       }
       if (!isReadyEvidence(uploadPayload.data)) {
-        throw new Error("Phản hồi upload evidence không hợp lệ. Hãy thử lại.");
+        throw new Error("Phản hồi tải ảnh minh chứng không hợp lệ. Hãy thử lại.");
       }
-      setMessage("Đã upload và xác minh checksum evidence.");
+      setMessage("Đã tải ảnh minh chứng lên.");
       onChanged();
     } catch (error) {
       setMessage(
@@ -406,7 +407,7 @@ export function AttendanceViolations({
           ? `Máy chủ không phản hồi sau ${EVIDENCE_UPLOAD_TIMEOUT_MS / 1_000} giây. Hãy thử lại.`
           : error instanceof Error
             ? error.message
-            : "Không thể upload evidence.",
+            : "Không thể tải ảnh minh chứng lên.",
       );
     } finally {
       setPending(false);
@@ -416,11 +417,11 @@ export function AttendanceViolations({
   return (
     <>
       <button
-        aria-label={`Mở lỗi và evidence ngày ${businessDate}, ${activeViolationCount} lỗi hiện hành`}
-        className={`inline-flex min-h-10 w-full min-w-0 items-start gap-2 rounded-lg border p-2 text-left transition ${
+        aria-label={`Mở lỗi và ảnh minh chứng ngày ${businessDate}, ${activeViolationCount} lỗi hiện hành`}
+        className={`inline-flex min-h-8 w-full min-w-0 items-center gap-1.5 rounded-lg border px-1.5 py-1 text-left max-md:min-h-11 ${
           activeViolationCount > 0
             ? "border-rose-300 bg-rose-50 text-rose-700 hover:bg-rose-100"
-            : "border-slate-300 bg-white text-slate-500 hover:bg-slate-100"
+            : "border-transparent text-slate-500 hover:border-slate-300 hover:bg-white"
         } disabled:cursor-not-allowed disabled:opacity-50`}
         disabled={disabledReason !== null}
         onClick={openPanel}
@@ -432,7 +433,7 @@ export function AttendanceViolations({
         }
         type="button"
       >
-        <svg aria-hidden="true" className="mt-0.5 h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24">
+        <svg aria-hidden="true" className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24">
           <path
             d="M12 9v4m0 4h.01M10.3 4.5 2.6 18a2 2 0 0 0 1.74 3h15.32a2 2 0 0 0 1.74-3L13.7 4.5a2 2 0 0 0-3.4 0Z"
             stroke="currentColor"
@@ -465,7 +466,7 @@ export function AttendanceViolations({
           role="presentation"
         >
           <div
-            aria-label={`Lỗi và evidence ngày ${businessDate}`}
+            aria-label={`Lỗi và ảnh minh chứng ngày ${businessDate}`}
             aria-modal="true"
             className="flex max-h-[calc(100dvh-1rem)] w-full max-w-2xl min-w-0 flex-col overflow-hidden rounded-2xl bg-white shadow-2xl sm:max-h-[calc(100dvh-2rem)]"
             role="dialog"
@@ -473,7 +474,7 @@ export function AttendanceViolations({
             <div className="flex shrink-0 items-start justify-between gap-4 border-b border-slate-200 p-4 sm:p-5">
               <div className="min-w-0">
                 <h3 className="break-words text-lg font-semibold [overflow-wrap:anywhere]">
-                  Lỗi & evidence
+                  Lỗi và ảnh minh chứng
                 </h3>
                 <p className="break-words text-sm text-slate-500 [overflow-wrap:anywhere]">
                   Ngày {businessDate}
@@ -492,7 +493,7 @@ export function AttendanceViolations({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="font-medium">Phạt: {money(activePenaltyTotal)}</span>
                 <button
-                  className="text-sky-700 underline"
+                  className="text-brand-700 underline"
                   disabled={pending || !attendanceId}
                   onClick={() => void openEditor()}
                   type="button"
@@ -526,9 +527,9 @@ export function AttendanceViolations({
                         </span>
                         {violation.status === "CANCELLED" ? <span>Đã hủy</span> : null}
                         {violation.origin === "AUTOMATIC" ? (
-                          <span className="rounded-full bg-sky-100 px-2 py-1 text-sky-800">
+                          <span className="rounded-full bg-brand-100 px-2 py-1 text-brand-800">
                             {violation.automaticSnapshot?.triggerType === "CHECK_IN_LATE"
-                              ? "Tự động từ check-in"
+                              ? "Tự động theo giờ vào"
                               : "Tự động từ thời lượng Live"}
                           </span>
                         ) : null}
@@ -554,7 +555,7 @@ export function AttendanceViolations({
                       </div>
                       {violation.status === "ACTIVE" ? (
                         <div className="mt-2 flex flex-wrap items-center gap-3">
-                          <label className="cursor-pointer text-sky-700 underline">
+                          <label className="cursor-pointer text-brand-700 underline">
                             Thêm ảnh
                             <input
                               accept="image/jpeg,image/png,image/webp"
@@ -581,7 +582,7 @@ export function AttendanceViolations({
 
               {editing ? (
                 <form
-                  className="mt-3 grid gap-2 rounded-xl border border-sky-200 bg-sky-50 p-3"
+                  className="mt-3 grid gap-2 rounded-xl border border-brand-200 bg-brand-50 p-3"
                   onSubmit={(event) => void create(event)}
                 >
                   <label className="grid gap-1 text-xs">
@@ -609,7 +610,7 @@ export function AttendanceViolations({
                       className="max-w-full whitespace-normal break-words rounded-full px-2 py-1 text-xs font-medium text-white [overflow-wrap:anywhere]"
                       style={{ backgroundColor: selectedItem.displayColor }}
                     >
-                      {selectedItem.name} · {money(selectedItem.defaultAmount)}
+                      {selectedItem.name}: {money(selectedItem.defaultAmount)}
                     </span>
                   ) : null}
                   {preview ? (
@@ -640,17 +641,15 @@ export function AttendanceViolations({
                   />
                   {canOverrideAmount ? (
                     <>
-                      <input
-                        min="0"
-                        onChange={(event) => setAmountOverride(event.target.value)}
-                        placeholder="Override tiền phạt (không bắt buộc)"
-                        type="number"
+                      <IntegerInput
+                        onValueChange={(nextValue) => setAmountOverride(nextValue)}
+                        placeholder="Mức phạt khác (không bắt buộc)"
                         value={amountOverride}
                       />
                       {amountOverride ? (
                         <input
                           onChange={(event) => setOverrideReason(event.target.value)}
-                          placeholder="Lý do override"
+                          placeholder="Lý do đổi mức phạt"
                           required
                           value={overrideReason}
                         />
@@ -659,7 +658,7 @@ export function AttendanceViolations({
                   ) : null}
                   <div className="flex gap-3">
                     <button
-                      className="font-medium text-sky-700 underline"
+                      className="font-medium text-brand-700 underline"
                       disabled={pending || items.length === 0}
                       type="submit"
                     >

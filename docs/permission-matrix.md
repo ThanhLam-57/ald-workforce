@@ -15,24 +15,25 @@ Client không được quyết định scope. `branchId`, `companyId`, `staffId`
 
 ## 2. Ma trận chức năng đích
 
-| Tài nguyên / hành động    | GENERAL_MANAGER                           | TRAINING_MANAGER                                       | LIVE_EMPLOYEE                              |
-| ------------------------- | ----------------------------------------- | ------------------------------------------------------ | ------------------------------------------ |
-| Company settings          | Đọc/sửa, có audit + lý do                 | Không                                                  | Không                                      |
-| Branch                    | CRUD/archive toàn công ty, có audit       | Đọc branch được phân công                              | Không                                      |
-| Staff                     | CRUD toàn công ty                         | Chỉ đọc nhân viên Live trong branch đang phân công     | Chỉ đọc hồ sơ bản thân được phép           |
-| User/account              | CRUD/disable/reset toàn công ty, có audit | Không                                                  | Đổi thông tin cá nhân/mật khẩu theo policy |
-| Branch assignment         | CRUD toàn công ty, có audit               | Đọc assignment của mình và staff trong scope           | Không                                      |
-| Level history             | CRUD toàn công ty                         | Đọc trong scope                                        | Đọc level bản thân đã publish              |
-| Attendance nhân viên Live | CRUD trong công ty                        | CRUD trong branch scope                                | Đọc bản thân đã publish                    |
-| Violation/evidence        | CRUD/archive trong công ty                | CRUD trong branch scope                                | Đọc bản thân đã publish                    |
-| Attendance TM             | CRUD                                      | Không                                                  | Không                                      |
-| KPI TM                    | CRUD/publish                              | Chỉ đọc KPI bản thân đã publish                        | Không                                      |
-| Active rules              | CRUD/version/publish                      | Chỉ đọc rule hiệu lực                                  | Chỉ đọc rule hiệu lực                      |
-| Payroll                   | Calculate/review/lock/publish/export      | Không                                                  | Chỉ payslip bản thân đã publish            |
-| Báo cáo công ty           | Đọc/export, gồm dữ liệu tài chính         | Chỉ đọc số liệu vận hành của các branch được phân công | Không                                      |
-| Báo cáo branch            | Đọc/sửa/export                            | Chỉ đọc branch scope                                   | Không                                      |
-| Audit                     | Đọc toàn công ty                          | Không mặc định                                         | Không                                      |
-| Import/export center      | Toàn công ty                              | Không                                                  | Không                                      |
+| Tài nguyên / hành động    | GENERAL_MANAGER                           | TRAINING_MANAGER                                        | LIVE_EMPLOYEE                              |
+| ------------------------- | ----------------------------------------- | ------------------------------------------------------- | ------------------------------------------ |
+| Company settings          | Đọc/sửa, có audit + lý do                 | Không                                                   | Không                                      |
+| Branch                    | CRUD/archive toàn công ty, có audit       | Đọc branch được phân công                               | Không                                      |
+| Staff                     | CRUD toàn công ty                         | Chỉ đọc nhân viên Live trong branch đang phân công      | Chỉ đọc hồ sơ bản thân được phép           |
+| User/account              | CRUD/disable/reset toàn công ty, có audit | Không                                                   | Đổi thông tin cá nhân/mật khẩu theo policy |
+| Branch assignment         | CRUD toàn công ty, có audit               | Đọc assignment của mình và staff trong scope            | Không                                      |
+| Level history             | CRUD toàn công ty                         | Đọc trong scope                                         | Đọc level bản thân đã publish              |
+| Attendance nhân viên Live | CRUD trong công ty                        | CRUD trong branch scope                                 | Đọc bản thân đã publish                    |
+| Violation/evidence        | CRUD/archive trong công ty                | CRUD trong branch scope                                 | Đọc bản thân đã publish                    |
+| Attendance TM             | CRUD                                      | Không                                                   | Không                                      |
+| KPI TM                    | CRUD/publish                              | Chỉ đọc KPI bản thân đã publish                         | Không                                      |
+| KPI doanh số cơ sở        | Rule/plan/publish/close/correction        | Chỉ phiếu và report publish trong branch đang phụ trách | Không                                      |
+| Active rules              | CRUD/version/publish                      | Chỉ đọc rule hiệu lực                                   | Chỉ đọc rule hiệu lực                      |
+| Payroll                   | Calculate/review/lock/publish/export      | Không                                                   | Chỉ payslip bản thân đã publish            |
+| Báo cáo công ty           | Đọc/export, gồm dữ liệu tài chính         | Chỉ đọc số liệu vận hành của các branch được phân công  | Không                                      |
+| Báo cáo branch            | Đọc/sửa/export                            | Chỉ đọc branch scope                                    | Không                                      |
+| Audit                     | Đọc toàn công ty                          | Không mặc định                                          | Không                                      |
+| Import/export center      | Toàn công ty                              | Không                                                   | Không                                      |
 
 `CRUD` không đồng nghĩa hard-delete. Dữ liệu lịch sử/tài chính chỉ được archive, đóng khoảng hiệu lực hoặc tạo revision.
 
@@ -42,6 +43,11 @@ Export company/branch report chỉ dành cho GM; không có `branchId` query par
 rộng quyền. KPI manager chỉ trả bản thân +
 `PUBLISHED` khi `managerKpiSelfServiceEnabled` đang bật; draft không bao giờ được
 trả cho manager.
+
+KPI doanh số cơ sở là module riêng với KPI TM. Training Manager không được đọc rule/draft
+plan hoặc gọi mutation; service chỉ trả projection của target đã publish và result đã chốt
+trong `activeBranchIds`. DTO manager không có KPI công ty, KPI công thức, baseline cơ sở
+khác, override amount/reason hay allocation difference.
 
 ## 3. Ma trận endpoint Phase 1
 
@@ -101,6 +107,19 @@ Server tự lấy company/branch scope từ actor context. Penalty item phải t
 `branchId` trong query/body chỉ là target cần authorize. Server giao company/branch/staff
 scope vào projection. Training Manager sửa dữ liệu nguồn tại `/attendance`, không sửa hoặc
 export từ grid tổng quan cơ sở.
+
+### Endpoint KPI doanh số cơ sở
+
+| Endpoint/action                             | GM                                   | Training Manager                        | Employee |
+| ------------------------------------------- | ------------------------------------ | --------------------------------------- | -------- |
+| Rule `/api/branch-sales-kpi/policy/**`      | Đọc/clone/sửa/publish/retire         | Không                                   | Không    |
+| Plan `/api/branch-sales-kpi/plans/**`       | Đọc/tạo/sửa/publish/close/correction | Không                                   | Không    |
+| `GET /api/branch-sales-kpi/assignment-form` | Mọi branch trong company             | Target publish trong `activeBranchIds`  | Không    |
+| `GET /api/branch-sales-kpi/reports`         | Report nội bộ toàn company           | Report giới hạn trong `activeBranchIds` | Không    |
+
+Mọi query có `companyId` từ actor. `branchId` query chỉ là đối tượng cần kiểm tra; manager
+đoán branch ngoài scope nhận `NOT_FOUND`. Publish/close/correction dùng optimistic version,
+reason và audit. Target đã publish, result đã đóng không có API update/hard-delete.
 
 ## 5. Test bắt buộc
 
